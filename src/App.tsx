@@ -171,7 +171,7 @@ const demoRecords:Record<TableName,any[]> = {
   vehicle_maintenance_settings:[{id:'demo-vms-1',remind_before_days:7}]
 }
 const emptyRecords=()=>Object.fromEntries(tableNames.map(t=>[t,[]])) as unknown as Record<TableName,any[]>
-const navGroups=[
+const navGroups:{name:string;items:{key:string;label:string;icon:any}[]}[]=[
   {name:'Overview',items:[{key:'dashboard',label:'Dashboard',icon:LayoutDashboard}]},
   {name:'Masters',items:tableNames.filter(t=>configs[t].group==='Masters').map(t=>({key:t,label:configs[t].title,icon:configs[t].icon}))},
   {name:'Attendance & Payroll',items:tableNames.filter(t=>configs[t].group==='Attendance & Payroll').map(t=>({key:t,label:configs[t].title,icon:configs[t].icon}))},
