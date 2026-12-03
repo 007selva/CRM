@@ -253,6 +253,53 @@ export default function App() {
     if(!q)return rows
     return rows.filter(row=>Object.values(row).some(v=>String(v??'').toLowerCase().includes(q)))
   },[rows,search])
+  const attendanceSummaryRows=useMemo(()=>{
+    const start=reportStart||today(),end=reportEnd||today()
+    const days=dateList(start,end)
+    const selectedEmployees=records.employees.filter(e=>!reportEmployee||e.id===reportEmployee).filter(e=>!reportContractor||e.contractor_id===reportContractor)
+    const summary:any[]=[]
+    for(const employee of selectedEmployees){
+      const punches=records.attendance_punches.filter(p=>p.employee_id===employee.id&&p.local_punch_date>=start&&p.local_punch_date<=end)
+      const {minutes,unmatched}=buildWorkMinutes(punches)
+      const overrideMap=new Map(records.attendance_day_overrides.filter(o=>o.employee_id===employee.id&&o.attendance_date>=start&&o.attendance_date<=end&&o.approval_status==='approved').map(o=>[o.attendance_date,o]))
+      const unmatchedDays=new Set(unmatched.map(p=>String(p.local_punch_date||p.punched_at).slice(0,10)))
+      for(const day of days){
+        const worked=Number(minutes[day]||0),override:any=overrideMap.get(day)
+        const dayPunches=punches.filter(p=>p.local_punch_date===day)
+        let status=override?.attendance_status|| (worked>0?'present':'absent')
+        if(!override&&worked>0){
+          const setting=records.org_payroll_settings[0]
+          if(setting?.half_day_threshold_hours&&worked/60<Number(setting.half_day_threshold_hours))status='half_day'
+        }
+        if(!dayPunches.length&&!worked&&!override)status='absent'
+        summary.push({
+          id:employee.id+'-'+day,employee_id:employee.id,employee_name:employee.full_name,contractor_id:employee.contractor_id,
+          attendance_date:day,punches:dayPunches.map(p=>p.punch_type+' '+fmtDateTime(p.punched_at)).join(' | ')||'—',
+          working_hours:(worked/60).toFixed(2),working_minutes:worked,attendance_status:status,
+          payable_fraction:override?Number(override.payable_fraction||0):(status==='present'?1:status==='half_day'?0.5:0),
+          has_exception:unmatchedDays.has(day),is_paid_leave:override?.is_paid_leave||false
+        })
+      }
+    }
+    return summary
+  },[records,reportStart,reportEnd,reportEmployee,reportContractor])
+  const reportRows=useMemo(()=>{
+    if(reportTable==='attendance_punches')return attendanceSummaryRows
+    const source=records[reportTable]||[]
+    return source.filter(row=>{
+      const run=reportTable==='payroll_items'||reportTable==='contractor_settlements'?records.payroll_runs.find(x=>x.id===row.payroll_run_id):null
+      const rawDate=({attendance_day_overrides:row.attendance_date,employee_advances:row.advance_date,contractor_advances:row.advance_date,payroll_runs:row.payroll_month,payroll_items:run?.payroll_month,contractor_settlements:run?.payroll_month,material_measurements:row.measurement_date,supplier_bills:row.bill_date,outgoing_loads:row.outgoing_at,incoming_loads:row.incoming_at,coir_cakes:row.weighed_at,vehicle_services:row.service_date,payment_vouchers:row.voucher_date,incentive_entries:row.payroll_month,attendance_punches:row.local_punch_date} as Record<string,any>)[reportTable]
+      const date=rawDate?String(rawDate).slice(0,10):''
+      if(date&&(date<reportStart||date>reportEnd))return false
+      if(reportContractor){
+        if(row.contractor_id&&row.contractor_id!==reportContractor)return false
+        if(row.employee_id&&records.employees.find(e=>e.id===row.employee_id)?.contractor_id!==reportContractor)return false
+        if(row.driver_id&&reportTable==='outgoing_loads'&&!records.drivers.some(d=>d.id===row.driver_id))return false
+      }
+      if(reportEmployee&&row.employee_id!==reportEmployee)return false
+      return true
+    })
+  },[records,reportTable,reportStart,reportEnd,reportContractor,reportEmployee,attendanceSummaryRows])
   const referenceOptions=(ref:TableName, labelKey:string)=>records[ref].map(r=>({value:String(r.id),label:String(r[labelKey]??r.id)}))
   const referenceLabel=(table:TableName,key:string,value:any)=>{
     if(!value)return '—'
