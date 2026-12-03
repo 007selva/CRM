@@ -864,6 +864,24 @@ export default function App() {
 }
 
 function Dashboard({records,setActive}:{records:Record<TableName,any[]>;setActive:(s:string)=>void}) {
+  const reminderDays=Number(records.vehicle_maintenance_settings[0]?.remind_before_days??7)
+  const baseDay=new Date(today()+'T00:00:00')
+  const limitDay=new Date(baseDay);limitDay.setDate(limitDay.getDate()+reminderDays)
+  const serviceReminders=records.vehicle_services.map(service=>{
+    const vehicle=records.vehicles.find(v=>v.id===service.vehicle_id)
+    const dueDate=service.next_due_date?String(service.next_due_date).slice(0,10):''
+    const dateDue=dueDate?new Date(dueDate+'T00:00:00'):null
+    const readingDue=service.next_due_reading!==null&&service.next_due_reading!==undefined&&vehicle
+      ?Number(vehicle.current_reading||0)>=Number(service.next_due_reading):false
+    const dateOverdue=Boolean(dateDue&&dateDue<baseDay)
+    const withinDateReminder=Boolean(dateDue&&dateDue<=limitDay)
+    const due=dateOverdue||withinDateReminder||readingDue
+    if(!due)return null
+    return {service,vehicle,overdue:dateOverdue||readingDue,readingDue}
+  }).filter(Boolean).sort((a:any,b:any)=>{
+    if(a.overdue!==b.overdue)return a.overdue?-1:1
+    return String(a.service.next_due_date||'9999-12-31').localeCompare(String(b.service.next_due_date||'9999-12-31'))
+  })
   const cards=[
     {label:'Total Employees',value:records.employees.length,icon:Users,sub:'Registered workforce',go:'employees'},
     {label:'Contractors',value:records.contractors.length,icon:Building2,sub:'Contractor accounts',go:'contractors'},
@@ -874,5 +892,8 @@ function Dashboard({records,setActive}:{records:Record<TableName,any[]>;setActiv
     {title:'Attendance & Payroll',items:['attendance_punches','shifts','shift_assignments','employee_advances','contractor_advances','payroll_runs','payroll_items','contractor_settlements']},
     {title:'Materials & Operations',items:['material_measurements','supplier_bills','outgoing_loads','incoming_loads','coir_cakes','vehicle_services','devices']}
   ]
-  return <><div className="page-heading"><div><span className="eyebrow">OVERVIEW</span><h1>Good to see you.</h1><p>Here is the current snapshot of your SVF Exports workspace.</p></div><span className="date-pill"><Clock3 size={15}/>{new Date().toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'numeric'})}</span></div><div className="stat-grid">{cards.map(c=>{const Icon=c.icon;return <button className="stat-card" key={c.label} onClick={()=>setActive(c.go)}><div className="stat-top"><span>{c.label}</span><i><Icon size={19}/></i></div><strong>{c.value.toLocaleString('en-IN')}</strong><small>{c.sub}</small><span className="stat-link">View records <ArrowUpRight size={14}/></span></button>})}</div><div className="dashboard-grid"><div className="panel"><div className="panel-head"><div><h3>Master data</h3><p>Quick access to core business records.</p></div><span className="panel-tag">LIVE</span></div><div className="quick-list">{['contractors','employees','drivers','suppliers','vehicles'].map(key=>{const c=configs[key as TableName],Icon=c.icon;return <button key={key} onClick={()=>setActive(key)}><span className="quick-icon"><Icon size={17}/></span><span><b>{c.title}</b><small>{records[key as TableName].length} records</small></span><ArrowUpRight size={16}/></button>})}</div></div><div className="panel operation-panel"><div className="panel-head"><div><h3>Operations modules</h3><p>Open a module to add or review records.</p></div></div>{groups.map(g=><div className="dash-module-group" key={g.title}><b>{g.title}</b><div className="dash-module-list">{g.items.map(key=>{const c=configs[key as TableName];return <button key={key} onClick={()=>setActive(key)}>{c.title}<span>{records[key as TableName].length}</span></button>})}</div></div>)}</div></div></>
+  return <><div className="page-heading"><div><span className="eyebrow">OVERVIEW</span><h1>Good to see you.</h1><p>Here is the current snapshot of your SVF Exports workspace.</p></div><span className="date-pill"><Clock3 size={15}/>{new Date().toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'numeric'})}</span></div><div className="stat-grid">{cards.map(c=>{const Icon=c.icon;return <button className="stat-card" key={c.label} onClick={()=>setActive(c.go)}><div className="stat-top"><span>{c.label}</span><i><Icon size={19}/></i></div><strong>{c.value.toLocaleString('en-IN')}</strong><small>{c.sub}</small><span className="stat-link">View records <ArrowUpRight size={14}/></span></button>})}</div><div className="dashboard-grid"><div className="panel"><div className="panel-head"><div><h3>Master data</h3><p>Quick access to core business records.</p></div><span className="panel-tag">LIVE</span></div><div className="quick-list">{['contractors','employees','drivers','suppliers','vehicles'].map(key=>{const c=configs[key as TableName],Icon=c.icon;return <button key={key} onClick={()=>setActive(key)}><span className="quick-icon"><Icon size={17}/></span><span><b>{c.title}</b><small>{records[key as TableName].length} records</small></span><ArrowUpRight size={16}/></button>})}</div></div><div className="panel operation-panel"><div className="panel-head"><div><h3>Operations modules</h3><p>Open a module to add or review records.</p></div></div>{groups.map(g=><div className="dash-module-group" key={g.title}><b>{g.title}</b><div className="dash-module-list">{g.items.map(key=>{const c=configs[key as TableName];return <button key={key} onClick={()=>setActive(key)}>{c.title}<span>{records[key as TableName].length}</span></button>})}</div></div>)}</div></div>
+    <div className="panel maintenance-reminders"><div className="panel-head"><div><h3>Vehicle Service Reminders</h3><p>Due within {reminderDays} days or already overdue, including meter-based due items.</p></div><span className={'panel-tag '+(serviceReminders.length?'warning-tag':'')}>{serviceReminders.length} DUE</span></div>
+      {serviceReminders.length===0?<div className="reminder-empty"><Check size={18}/> No upcoming or overdue service reminders.</div>:<div className="reminder-list">{serviceReminders.slice(0,8).map((item:any)=><button key={item.service.id} onClick={()=>setActive('vehicle_services')}><span className="reminder-icon"><Wrench size={16}/></span><span className="reminder-info"><b>{item.vehicle?.name||'Vehicle'} · {String(item.service.service_type||'service').replaceAll('_',' ')}</b><small>{item.service.next_due_date?'Due '+fmtDate(item.service.next_due_date):'Meter reading due'}{item.service.next_due_reading!==null&&item.service.next_due_reading!==undefined?' · Next reading '+Number(item.service.next_due_reading).toLocaleString('en-IN'):''}</small></span><span className={'status '+(item.overdue?'off':'on')}>{item.overdue?'Overdue':'Upcoming'}</span></button>)}</div>}
+    </div></div></>
 }
