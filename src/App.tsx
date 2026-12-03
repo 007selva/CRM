@@ -220,7 +220,7 @@ export default function App() {
   const showModal=(row?:any)=>{
     setEditing(row??null)
     const values=blank(current)
-    if(row)Object.keys(values).forEach(k=>values[k]=row[k]===null||row[k]===undefined?'':String(row[k]).slice(0,configs[current].fields.find(f=>f.name===k)?.type==='datetime-local'?16:undefined))
+    if(row)Object.keys(values).forEach(k=>{const f=configs[current].fields.find(x=>x.name===k);const raw=row[k];values[k]=raw===null||raw===undefined?'':(f?.type==='datetime-local'?String(raw).slice(0,16):String(raw))})
     setForm(values);setError('');setModal(true)
   }
   const signIn=async(e:FormEvent)=>{
