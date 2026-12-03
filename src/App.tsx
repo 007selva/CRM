@@ -33,6 +33,7 @@ const localDateTime = () => {
 const money = (v:unknown) => '₹'+Number(v||0).toLocaleString('en-IN',{maximumFractionDigits:2})
 const fmtDate = (v:unknown) => v ? new Date(String(v).slice(0,10)+'T00:00:00').toLocaleDateString('en-IN') : '—'
 const fmtDateTime = (v:unknown) => v ? new Date(String(v)).toLocaleString('en-GB',{dateStyle:'medium',timeStyle:'short',hourCycle:'h23'}) : '—'
+const escapeHtml=(v:unknown)=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;')
 const opts = (values:string[]) => values.map(v=>({value:v,label:v.replaceAll('_',' ').replace(/\b\w/g,m=>m.toUpperCase())}))
 const field = (name:string,label:string,type:Field['type']='text',required=false,extra:Partial<Field>={}):Field => ({name,label,type,required,...extra})
 const firstOfMonth=(v:string)=>v.slice(0,7)+'-01'
@@ -663,6 +664,11 @@ export default function App() {
   const approveRecord=async(row:any)=>{
     if(!supabase||!workspace)return
     const now=new Date().toISOString()
+    if(current==='payment_vouchers'){
+      const {error:e}=await supabase.from('payment_vouchers').update({status:'approved',approved_by:sessionUser.id,approved_at:now}).eq('id',row.id).eq('organisation_id',workspace.id)
+      if(e)setError(e.message);else{setNotice('Payment voucher approved. You can mark it paid after the transfer is completed.');await refresh(workspace.id)}
+      return
+    }
     if(current==='payroll_runs'){
       const {error:e}=await supabase.from('payroll_runs').update({status:'approved',approved_by:sessionUser.id,approved_at:now,locked_at:now,lock_reason:'Approved by authorised user'}).eq('id',row.id).eq('organisation_id',workspace.id)
       if(e)setError(e.message);else{setNotice('Payroll approved and locked.');await refresh(workspace.id)}
@@ -705,12 +711,44 @@ export default function App() {
 
   const markVoucherPaid=async(row:any)=>{
     if(!supabase||!workspace)return
+    if(row.status!=='approved'){setError('Approve the payment voucher before marking it paid.');return}
     const now=new Date().toISOString()
     const {error:e}=await supabase.from('payment_vouchers').update({status:'paid',paid_by:sessionUser.id,paid_at:now}).eq('id',row.id).eq('organisation_id',workspace.id)
     if(e){setError(e.message);return}
     await supabase.from('contractor_settlements').update({status:'paid'}).eq('id',row.settlement_id).eq('organisation_id',workspace.id)
     setNotice('Payment voucher marked as paid.')
     await refresh(workspace.id)
+  }
+  const printRecord=(row:any)=>{
+    let title='',content=''
+    if(current==='supplier_bills'){
+      title='Supplier Bill'
+      const supplier=records.suppliers.find(s=>s.id===row.supplier_id)
+      const measurement=records.material_measurements.find(m=>m.id===row.measurement_id)
+      content=`
+        <div class="top"><h1>SVF EXPORTS</h1><p>RAW MATERIAL PURCHASE BILL</p></div>
+        <div class="meta"><div><b>Bill Number</b><span>${escapeHtml(row.bill_number)}</span></div><div><b>Bill Date</b><span>${escapeHtml(fmtDate(row.bill_date))}</span></div><div><b>Supplier</b><span>${escapeHtml(supplier?.name||'—')}</span></div><div><b>Contact</b><span>${escapeHtml(supplier?.phone||'—')}</span></div><div><b>GSTIN</b><span>${escapeHtml(supplier?.gstin||'—')}</span></div></div>
+        <table><thead><tr><th>Description</th><th>Measurement</th><th>Area (sq ft)</th><th>Rate / sq ft</th><th>Amount</th></tr></thead><tbody><tr><td>${escapeHtml(row.material_description||measurement?.material_description||'Raw material')}</td><td>${measurement?escapeHtml(measurement.height+' × '+measurement.width+' '+measurement.dimension_unit):'—'}</td><td>${measurement?Number(measurement.area_sqft||0).toFixed(2):'—'}</td><td>${measurement?escapeHtml(money(measurement.rate_per_sqft)):'—'}</td><td>${escapeHtml(money(row.subtotal))}</td></tr></tbody></table>
+        <div class="totals"><p>Subtotal <b>${escapeHtml(money(row.subtotal))}</b></p><p>Tax <b>${escapeHtml(money(row.tax_amount))}</b></p><p>Other Charges <b>${escapeHtml(money(row.other_charges))}</b></p><p class="grand">Net Bill Amount <b>${escapeHtml(money(row.net_amount))}</b></p></div>
+        <p class="remarks">Remarks: ${escapeHtml(row.remarks||'—')}</p><div class="sign">Prepared By ____________________ <span>Authorised Signature ____________________</span></div>`
+    }else if(current==='payment_vouchers'){
+      title='Contractor Payment Voucher'
+      const contractor=records.contractors.find(x=>x.id===row.contractor_id)
+      const settlement=records.contractor_settlements.find(x=>x.id===row.settlement_id)
+      const run=records.payroll_runs.find(x=>x.id===settlement?.payroll_run_id)
+      content=`
+        <div class="top"><h1>SVF EXPORTS</h1><p>CONTRACTOR PAYMENT VOUCHER</p></div>
+        <div class="meta"><div><b>Voucher Number</b><span>${escapeHtml(row.voucher_number)}</span></div><div><b>Voucher Date</b><span>${escapeHtml(fmtDate(row.voucher_date))}</span></div><div><b>Contractor</b><span>${escapeHtml(contractor?.name||'—')}</span></div><div><b>Payroll Month</b><span>${escapeHtml(fmtDate(run?.payroll_month))}</span></div><div><b>Payment Mode</b><span>${escapeHtml(row.payment_mode||'Not entered')}</span></div><div><b>Reference</b><span>${escapeHtml(row.payment_reference||'—')}</span></div></div>
+        <table><thead><tr><th>Particulars</th><th>Amount</th></tr></thead><tbody><tr><td>Approved contractor settlement payable</td><td>${escapeHtml(money(row.amount))}</td></tr></tbody></table>
+        <div class="totals"><p class="grand">Amount Payable <b>${escapeHtml(money(row.amount))}</b></p></div>
+        <p class="remarks">Settlement ID: ${escapeHtml(row.settlement_id)}<br/>Remarks: ${escapeHtml(row.remarks||'—')}</p><div class="sign">Prepared By ____________________ <span>Approved By ____________________</span><br/><br/>Paid By ________________________ <span>Payment Date ____________________</span></div>`
+    }else return
+    const win=window.open('','_blank','width=900,height=720')
+    if(!win){setError('Your browser blocked the print window. Allow pop-ups for this site and try again.');return}
+    win.document.write(`<!doctype html><html><head><title>${escapeHtml(title)}</title><style>
+      body{font-family:Arial,sans-serif;color:#16253b;margin:34px;font-size:12px}.top{text-align:center;border-bottom:2px solid #0b2848;padding-bottom:14px;margin-bottom:22px}.top h1{letter-spacing:2px;margin:0;font-size:20px}.top p{margin:6px 0 0;color:#0b978e;font-weight:bold;letter-spacing:1px}.meta{display:grid;grid-template-columns:1fr 1fr;gap:12px 24px;margin-bottom:24px}.meta div{display:grid;gap:4px}.meta b{font-size:10px;color:#748096;text-transform:uppercase}.meta span{font-size:12px}table{width:100%;border-collapse:collapse;margin:22px 0}th,td{padding:11px;border:1px solid #dce3eb;text-align:left}th{background:#f2f6fa;font-size:10px;text-transform:uppercase}.totals{width:330px;margin-left:auto}.totals p{display:flex;justify-content:space-between;border-bottom:1px solid #e6ebf1;padding:8px 0;margin:0}.totals .grand{font-size:15px;border-top:2px solid #0b2848;margin-top:7px;padding-top:12px}.remarks{margin-top:28px;line-height:1.8}.sign{margin-top:65px;line-height:2.2}.sign span{float:right}.print{margin-top:24px}@media print{.print{display:none}body{margin:18mm}}
+    </style></head><body>${content}<button class="print" onclick="window.print()">Print / Save as PDF</button></body></html>`)
+    win.document.close();win.focus()
   }
   const exportCsv=()=>{
     const headers=config.columns.map(c=>c.label)
