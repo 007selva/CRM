@@ -64,7 +64,7 @@ const configs:Record<TableName,Config> = {
     fields:[field('contractor_code','Contractor Code','text',false,{placeholder:'CON-001'}),field('name','Contractor Name','text',true),field('contact_person','Contact Person'),field('phone','Phone Number','tel'),field('address','Address'),field('opening_advance_balance','Opening Advance Balance (₹)','number',true,{defaultValue:'0'}),field('remarks','Remarks')]},
   employees:{group:'Masters',title:'Employees',subtitle:'Maintain employee records, contractor mapping and salary details.',singular:'Employee',icon:Users,
     columns:[{key:'employee_code',label:'Employee ID'},{key:'full_name',label:'Employee Name'},{key:'contractor_id',label:'Contractor'},{key:'phone',label:'Phone'},{key:'salary_basis',label:'Salary Basis'},{key:'basic_salary',label:'Basic Salary'},{key:'employment_status',label:'Status'}],
-    fields:[field('employee_code','Employee ID','text',true,{placeholder:'EMP-001'}),field('full_name','Employee Name','text',true),field('contractor_id','Contractor','select',true,{ref:'contractors',refLabel:'name'}),field('phone','Phone Number','tel'),field('date_of_joining','Date of Joining','date'),field('department','Department'),field('designation','Designation'),field('salary_basis','Salary Basis','select',true,{options:opts(['monthly','daily','hourly']),defaultValue:'monthly'}),field('basic_salary','Basic Salary / Rate (₹)','number',true,{defaultValue:'0'}),field('shift_type','Shift Type','select',true,{options:opts(['fixed','rotational']),defaultValue:'fixed'}),field('face_registration_status','Face Registration','select',true,{options:opts(['not_registered','registered','re_register_required']),defaultValue:'not_registered'}),field('employment_status','Employment Status','select',true,{options:opts(['active','inactive','exited']),defaultValue:'active'}),field('exit_date','Exit Date','date'),field('remarks','Remarks')]},
+    fields:[field('employee_code','Employee ID','text',true,{placeholder:'EMP-001'}),field('full_name','Employee Name','text',true),field('contractor_id','Contractor','select',true,{ref:'contractors',refLabel:'name'}),field('contractor_effective_date','Contractor Mapping Effective Date','date'),field('contractor_transfer_reason','Contractor Transfer Reason'),field('phone','Phone Number','tel'),field('date_of_joining','Date of Joining','date'),field('department','Department'),field('designation','Designation'),field('salary_basis','Salary Basis','select',true,{options:opts(['monthly','daily','hourly']),defaultValue:'monthly'}),field('basic_salary','Basic Salary / Rate (₹)','number',true,{defaultValue:'0'}),field('shift_type','Shift Type','select',true,{options:opts(['fixed','rotational']),defaultValue:'fixed'}),field('face_registration_status','Face Registration','select',true,{options:opts(['not_registered','registered','re_register_required']),defaultValue:'not_registered'}),field('employment_status','Employment Status','select',true,{options:opts(['active','inactive','exited']),defaultValue:'active'}),field('exit_date','Exit Date','date'),field('remarks','Remarks')]},
   drivers:{group:'Masters',title:'Drivers',subtitle:'Register drivers for outgoing and incoming load operations.',singular:'Driver',icon:Truck,
     columns:[{key:'driver_code',label:'Driver ID'},{key:'full_name',label:'Driver Name'},{key:'phone',label:'Phone'},{key:'is_active',label:'Status'}],
     fields:[field('driver_code','Driver ID','text',true,{placeholder:'DRV-001'}),field('full_name','Driver Name','text',true),field('phone','Phone Number','tel'),field('face_registration_status','Face Registration','select',true,{options:opts(['not_registered','registered','re_register_required']),defaultValue:'not_registered'}),field('remarks','Remarks')]},
@@ -300,7 +300,12 @@ export default function App() {
       return true
     })
   },[records,reportTable,reportStart,reportEnd,reportContractor,reportEmployee,attendanceSummaryRows])
-  const referenceOptions=(ref:TableName, labelKey:string)=>records[ref].map(r=>({value:String(r.id),label:String(r[labelKey]??r.id)}))
+  const referenceOptions=(ref:TableName, labelKey:string)=>records[ref].map(r=>({
+    value:String(r.id),
+    label:ref==='material_measurements'
+      ? String((records.suppliers.find(s=>s.id===r.supplier_id)?.name||'Supplier')+' · '+Number(r.area_sqft||0).toFixed(2)+' sq ft · '+money(r.amount))
+      : String(ref==='payroll_runs'?fmtDate(r.payroll_month):r[labelKey]??r.id)
+  }))
   const referenceLabel=(table:TableName,key:string,value:any)=>{
     if(!value)return '—'
     if(key==='contractor_id')return records.contractors.find(x=>x.id===value)?.name||'—'
@@ -314,6 +319,20 @@ export default function App() {
     if(key==='outgoing_load_id')return records.outgoing_loads.find(x=>x.id===value)?.load_number||'—'
     if(key==='settlement_id')return records.contractor_settlements.find(x=>x.id===value)?.id?.slice(0,8)||'—'
     return '—'
+  }
+  const getEffectiveShift=(employeeId:string,day:string)=>{
+    const assignment=records.shift_assignments
+      .filter(a=>a.employee_id===employeeId&&String(a.effective_from)<=day&&(!a.effective_to||String(a.effective_to)>=day))
+      .sort((a,b)=>String(b.effective_from).localeCompare(String(a.effective_from)))[0]
+    if(!assignment)return null
+    if(!assignment.rotation_rule_id)return records.shifts.find(s=>s.id===assignment.shift_id)||null
+    const rule=records.shift_rotation_rules.find(r=>r.id===assignment.rotation_rule_id&&r.is_active)
+    if(!rule||!Array.isArray(rule.shift_sequence)||!rule.shift_sequence.length)return records.shifts.find(s=>s.id===assignment.shift_id)||null
+    const start=String(rule.effective_from||assignment.effective_from).slice(0,10)
+    const days=Math.max(0,Math.floor((new Date(day+'T00:00:00').getTime()-new Date(start+'T00:00:00').getTime())/86400000))
+    const units=rule.rotation_frequency==='weekly'?Math.floor(days/7):days
+    const idx=Math.floor(units/Math.max(1,Number(rule.interval_count||1)))%rule.shift_sequence.length
+    return records.shifts.find(s=>s.id===rule.shift_sequence[idx])||null
   }
   const blank=(table:TableName)=>{
     const values:Record<string,string>={}
