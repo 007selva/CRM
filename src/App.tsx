@@ -798,6 +798,7 @@ export default function App() {
     const a=document.createElement('a');a.href=url;a.download='svf-'+reportTable+'-report-'+today()+'.csv';a.click();URL.revokeObjectURL(url)
   }
   const cell=(row:any,key:string)=>{
+    if(key==='actor_user_id')return row[key]?String(row[key]).slice(0,8):'—'
     if(key.endsWith('_id'))return referenceLabel(current,key,row[key])
     if(key==='is_active')return <span className={'status '+(row[key]?'on':'off')}>{row[key]?'Active':'Inactive'}</span>
     if(key==='employment_status')return <span className={'status '+(row[key]==='active'?'on':'off')}>{row[key]}</span>
