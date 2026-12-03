@@ -298,32 +298,86 @@ export default function App() {
     setSaving(true);setError('')
     const payload:Record<string,any>={organisation_id:workspace.id}
     configs[current].fields.forEach(f=>{
+      if(['shift_slot_1','shift_slot_2','shift_slot_3'].includes(f.name))return
       const raw=form[f.name]??''
       if(f.type==='number')payload[f.name]=raw===''?0:Number(raw)
-      else if(f.type==='select'&&['crosses_midnight'].includes(f.name))payload[f.name]=raw==='true'
+      else if(f.type==='select'&&['crosses_midnight','is_paid_leave'].includes(f.name))payload[f.name]=raw==='true'
       else if(f.type==='datetime-local')payload[f.name]=raw?new Date(raw).toISOString():null
       else payload[f.name]=raw===''?null:raw
     })
-    if(current==='contractors'||current==='drivers'||current==='vehicles'||current==='shifts'||current==='devices')payload.is_active=editing?.is_active??true
-    if(current==='employees')payload.employment_status=form.employment_status||'active'
+    if(current==='contractors'||current==='drivers'||current==='vehicles'||current==='shifts'||current==='devices'||current==='shift_rotation_rules')payload.is_active=editing?.is_active??true
+    if(current==='employees'){
+      payload.employment_status=form.employment_status||'active'
+      payload.shift_type=form.shift_type||'fixed'
+      if(payload.employment_status==='exited'&&!payload.exit_date)payload.exit_date=today()
+    }
+    if(current==='vehicles')payload.is_active=editing?.is_active??(form.maintenance_status!=='inactive')
+    if(current==='shift_rotation_rules'){
+      const sequence=[form.shift_slot_1,form.shift_slot_2,form.shift_slot_3].filter(Boolean)
+      if(sequence.length<2){setError('Select at least two shifts in the rotation sequence.');setSaving(false);return}
+      payload.shift_sequence=sequence
+      payload.is_active=editing?.is_active??true
+    }
     if(current==='attendance_punches'){
       payload.local_punch_date=String(form.punched_at||localDateTime()).slice(0,10)
       payload.created_by=sessionUser.id
+      payload.verification_method='manual'
+      payload.verification_status='manual_approved'
+      if(editing){
+        if(!String(form.correction_reason||'').trim()){setError('Enter a correction reason before changing an attendance punch.');setSaving(false);return}
+        payload.corrected_by=sessionUser.id
+        payload.corrected_at=new Date().toISOString()
+        payload.approved_by=sessionUser.id
+        payload.approved_at=new Date().toISOString()
+      }else{
+        const {data:lastPunch}=await supabase.from('attendance_punches').select('punch_type,punched_at').eq('organisation_id',workspace.id).eq('employee_id',form.employee_id).order('punched_at',{ascending:false}).limit(1).maybeSingle()
+        if(lastPunch&&lastPunch.punch_type===form.punch_type){
+          const gap=Math.abs(new Date(form.punched_at).getTime()-new Date(lastPunch.punched_at).getTime())/60000
+          if(gap<5){setError('Possible duplicate punch: the previous punch has the same direction and is less than five minutes old. Check the register before saving.');setSaving(false);return}
+        }
+      }
     }
-    if(current==='employee_advances'||current==='contractor_advances'||current==='payroll_runs')payload.created_by=sessionUser.id
+    if(['employee_advances','contractor_advances','payroll_runs','incentive_entries','attendance_day_overrides'].includes(current))payload.created_by=sessionUser.id
+    if(current==='employee_advances'&&payload.approval_status==='approved'){payload.approved_by=sessionUser.id;payload.approved_at=new Date().toISOString()}
+    if(current==='incentive_entries'&&payload.approval_status==='approved'){payload.approved_by=sessionUser.id;payload.approved_at=new Date().toISOString()}
+    if(current==='attendance_day_overrides'&&payload.approval_status==='approved'){payload.approved_by=sessionUser.id;payload.approved_at=new Date().toISOString()}
+    if(current==='org_payroll_settings')payload.updated_by=sessionUser.id
     if(current==='material_measurements'){
       const h=Number(form.height),w=Number(form.width),unit=form.dimension_unit
       payload.area_sqft=unit==='in'?(h*w)/144:h*w
       payload.amount=payload.area_sqft*Number(form.rate_per_sqft||0)
     }
     if(current==='supplier_bills')payload.net_amount=Number(form.subtotal||0)+Number(form.tax_amount||0)+Number(form.other_charges||0)
+    if(current==='payroll_runs'){
+      const month=firstOfMonth(String(form.payroll_month||today()))
+      payload.payroll_month=month
+      payload.period_start=month
+      payload.period_end=lastOfMonth(month)
+      payload.created_by=sessionUser.id
+    }
     if(current==='payroll_items'){
       payload.net_pay=Number(form.basic_amount||0)+Number(form.overtime_amount||0)+Number(form.incentive_amount||0)+Number(form.other_earnings||0)-Number(form.advance_deduction||0)-Number(form.other_deductions||0)
       payload.calculation_snapshot={formula:'basic + overtime + incentives + other earnings - advance deduction - other deductions',calculated_at:new Date().toISOString()}
     }
-    if(current==='contractor_settlements')payload.settlement_balance=Number(form.opening_advance||0)+Number(form.new_advances||0)-Number(form.net_employee_payroll||0)
-    if(current==='coir_cakes')payload.expected_weight_kg=Number(form.expected_weight_kg||5)
-    const q=editing?supabase.from(current).update(payload).eq('id',editing.id).eq('organisation_id',workspace.id):supabase.from(current).insert(payload)
+    if(current==='contractor_settlements'){
+      payload.settlement_balance=Number(form.opening_advance||0)+Number(form.new_advances||0)-Number(form.net_employee_payroll||0)
+      payload.closing_advance=Math.max(0,payload.settlement_balance)
+      payload.payable_amount=Math.max(0,-payload.settlement_balance)
+      payload.status='pending_approval'
+    }
+    if(current==='coir_cakes'){
+      payload.expected_weight_kg=Number(form.expected_weight_kg||5)
+      const settings=records.org_payroll_settings[0]
+      payload.tolerance_kg=Number(settings?.coir_weight_tolerance_kg||0)
+    }
+    let q:any
+    if(current==='attendance_day_overrides'&&!editing){
+      q=supabase.from(current).upsert(payload,{onConflict:'organisation_id,employee_id,attendance_date'})
+    }else{
+      q=editing
+        ? supabase.from(current).update(payload).eq('id',editing.id).eq('organisation_id',workspace.id)
+        : supabase.from(current).insert(payload)
+    }
     const {error:saveError}=await q
     if(saveError){setError(saveError.message);setSaving(false);return}
     if(current==='payroll_items'&&form.payroll_run_id){
