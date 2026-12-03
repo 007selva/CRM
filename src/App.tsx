@@ -641,17 +641,13 @@ export default function App() {
       }
       const previous=records.contractor_settlements
         .filter(s=>s.contractor_id===contractor.id&&s.payroll_run_id!==run.id&&['approved','paid','carried_forward'].includes(s.status))
-        .filter(s=>{
-          const prev=records.payroll_runs.find(r=>r.id===s.payroll_run_id)
-          return prev&&String(prev.payroll_month).slice(0,10)<periodStart
-        })
-        .sort((a,b)=>{
-          const ar=records.payroll_runs.find(r=>r.id===a.payroll_run_id),br=records.payroll_runs.find(r=>r.id===b.payroll_run_id)
-          return String(br?.payroll_month||'').localeCompare(String(ar?.payroll_month||''))
-        })[0]
-      const opening=previous?Number(previous.closing_advance||0):Number(contractor.opening_advance_balance||0)
+        .map(s=>({settlement:s,run:records.payroll_runs.find(r=>r.id===s.payroll_run_id)}))
+        .filter(x=>x.run&&String(x.run.payroll_month).slice(0,10)<periodStart)
+        .sort((a,b)=>String(b.run!.payroll_month||'').localeCompare(String(a.run!.payroll_month||'')))[0]
+      const opening=previous?Number(previous.settlement.closing_advance||0):Number(contractor.opening_advance_balance||0)
+      const previousEnd=previous?(previous.run!.period_end?String(previous.run!.period_end).slice(0,10):lastOfMonth(String(previous.run!.payroll_month).slice(0,10))):periodStart
       const newAdvances=records.contractor_advances
-        .filter(a=>a.contractor_id===contractor.id&&a.advance_date>=periodStart&&a.advance_date<=periodEnd)
+        .filter(a=>a.contractor_id===contractor.id&&a.advance_date>previousEnd&&a.advance_date<=periodEnd)
         .reduce((s,a)=>s+Number(a.amount||0),0)
       const netPayroll=employeeItems.reduce((s,i)=>s+Number(i.net_pay||0),0)
       toInsert.push({
