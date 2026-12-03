@@ -433,9 +433,11 @@ export default function App() {
         payload.approved_at=new Date().toISOString()
       }else{
         const {data:lastPunch}=await supabase.from('attendance_punches').select('punch_type,punched_at').eq('organisation_id',workspace.id).eq('employee_id',form.employee_id).order('punched_at',{ascending:false}).limit(1).maybeSingle()
+        if(!lastPunch&&form.punch_type==='OUT'){setError('The first punch for an employee must be IN.');setSaving(false);return}
         if(lastPunch&&lastPunch.punch_type===form.punch_type){
           const gap=Math.abs(new Date(form.punched_at).getTime()-new Date(lastPunch.punched_at).getTime())/60000
-          if(gap<5){setError('Possible duplicate punch: the previous punch has the same direction and is less than five minutes old. Check the register before saving.');setSaving(false);return}
+          setError(gap<5?'Possible duplicate punch within five minutes. Check the register before saving.':'Punch sequence is incomplete. An IN must be followed by OUT, and OUT must be followed by IN. Correct the previous punch before adding another.')
+          setSaving(false);return
         }
       }
     }
@@ -641,8 +643,8 @@ export default function App() {
   const createSettlements=async()=>{
     if(!supabase||!workspace||demoMode)return
     setError('');setNotice('')
-    const run=[...records.payroll_runs].filter(r=>['draft','review','approved'].includes(r.status)).sort((a,b)=>String(b.payroll_month).localeCompare(String(a.payroll_month)))[0]
-    if(!run){setError('Generate a payroll run before creating contractor settlements.');return}
+    const run=[...records.payroll_runs].filter(r=>r.status==='approved').sort((a,b)=>String(b.payroll_month).localeCompare(String(a.payroll_month)))[0]
+    if(!run){setError('Generate, review and approve a payroll run before creating contractor settlements.');return}
     const periodStart=String(run.period_start||run.payroll_month).slice(0,10),periodEnd=String(run.period_end||lastOfMonth(periodStart)).slice(0,10)
     const payrollItems=records.payroll_items.filter(i=>i.payroll_run_id===run.id)
     if(!payrollItems.length){setError('This payroll run has no payroll detail rows.');return}
@@ -729,8 +731,11 @@ export default function App() {
   const markVoucherPaid=async(row:any)=>{
     if(!supabase||!workspace)return
     if(row.status!=='approved'){setError('Approve the payment voucher before marking it paid.');return}
+    const paymentMode=window.prompt('Enter payment mode: cash, bank_transfer, cheque, UPI or other',row.payment_mode||'bank_transfer')
+    if(!paymentMode)return
+    const paymentReference=window.prompt('Enter payment reference / cheque number (optional)',row.payment_reference||'')||''
     const now=new Date().toISOString()
-    const {error:e}=await supabase.from('payment_vouchers').update({status:'paid',paid_by:sessionUser.id,paid_at:now}).eq('id',row.id).eq('organisation_id',workspace.id)
+    const {error:e}=await supabase.from('payment_vouchers').update({status:'paid',payment_mode:paymentMode,payment_reference:paymentReference||null,paid_by:sessionUser.id,paid_at:now}).eq('id',row.id).eq('organisation_id',workspace.id)
     if(e){setError(e.message);return}
     await supabase.from('contractor_settlements').update({status:'paid'}).eq('id',row.settlement_id).eq('organisation_id',workspace.id)
     setNotice('Payment voucher marked as paid.')
