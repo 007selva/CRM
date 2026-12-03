@@ -121,7 +121,7 @@ const demoRecords:Record<TableName,any[]> = {
   vehicle_services:[{id:'demo-vs-1',vehicle_id:'demo-veh-1',service_type:'oil_service',service_date:today(),reading_at_service:1250,service_provider:'Sample Workshop',cost:2500,next_due_date:'2027-03-03',next_due_reading:1500,remarks:''}],
   devices:[{id:'demo-dev-1',device_code:'KIOSK-001',device_name:'Shared Android Kiosk',device_type:'android_kiosk',location_label:'Main Production Floor',is_active:true}]
 }
-const emptyRecords=()=>Object.fromEntries(tableNames.map(t=>[t,[]])) as Record<TableName,any[]>
+const emptyRecords=()=>Object.fromEntries(tableNames.map(t=>[t,[]])) as unknown as Record<TableName,any[]>
 const navGroups=[
   {name:'Overview',items:[{key:'dashboard',label:'Dashboard',icon:LayoutDashboard}]},
   {name:'Masters',items:tableNames.filter(t=>configs[t].group==='Masters').map(t=>({key:t,label:configs[t].title,icon:configs[t].icon}))},
