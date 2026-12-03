@@ -399,11 +399,210 @@ export default function App() {
     const {error:e}=await supabase.from(current).update(update).eq('id',row.id).eq('organisation_id',workspace.id)
     if(e)setError(e.message);else{setNotice('Status updated.');await refresh(workspace.id)}
   }
+  const generatePayroll=async()=>{
+    if(!supabase||!workspace||demoMode)return
+    setError('');setNotice('')
+    const settings=records.org_payroll_settings[0]
+    if(!settings||!Number(settings.monthly_salary_divisor)||!Number(settings.standard_daily_hours)||!Number(settings.overtime_multiplier)||!Number(settings.half_day_threshold_hours)){
+      setError('Complete Payroll & Attendance Settings first. The salary divisor, standard daily hours, overtime multiplier and half-day threshold are required because the client documents leave and overtime policies as configurable.');
+      setActive('org_payroll_settings');return
+    }
+    const month=firstOfMonth(reportStart||today()),periodEnd=lastOfMonth(month)
+    const existing=records.payroll_runs.find(r=>String(r.payroll_month).slice(0,10)===month)
+    if(existing&&records.payroll_items.some(i=>i.payroll_run_id===existing.id)){
+      setError('A payroll run with detail rows already exists for this month. Review or correct that draft instead of generating duplicate payroll.');
+      return
+    }
+    const employees=records.employees.filter(e=>e.employment_status==='active')
+    const unmapped=employees.filter(e=>!e.contractor_id)
+    if(unmapped.length){setError('Map every active employee to a contractor before payroll. Missing mapping: '+unmapped.map(e=>e.full_name).join(', '));return}
+    if(!employees.length){setError('No active employees are available for payroll.');return}
+    const monthDates=dateList(month,periodEnd)
+    let runId=existing?.id
+    if(!runId){
+      const {data:run,error:runError}=await supabase.from('payroll_runs').insert({
+        organisation_id:workspace.id,payroll_month:month,period_start:month,period_end:periodEnd,
+        status:'draft',total_gross:0,total_deductions:0,total_net:0,created_by:sessionUser.id
+      }).select('id').single()
+      if(runError||!run){setError(runError?.message||'Could not create payroll run.');return}
+      runId=run.id
+    }
+    const items:any[]=[]
+    for(const employee of employees){
+      const punches=records.attendance_punches.filter(p=>p.employee_id===employee.id&&p.local_punch_date>=month&&p.local_punch_date<=periodEnd&&p.verification_status!=='rejected')
+      const {minutes,unmatched}=buildWorkMinutes(punches)
+      const overrides=records.attendance_day_overrides.filter(o=>o.employee_id===employee.id&&o.attendance_date>=month&&o.attendance_date<=periodEnd&&o.approval_status==='approved')
+      const overrideMap=new Map(overrides.map(o=>[o.attendance_date,o]))
+      let payableDays=0,presentDays=0,absentDays=0,paidLeaveDays=0,halfDays=0,totalMinutes=0,overtimeHours=0,unmatchedCount=unmatched.length
+      for(const day of monthDates){
+        const worked=Number(minutes[day]||0)
+        totalMinutes+=worked
+        const override:any=overrideMap.get(day)
+        if(override){
+          const fraction=Number(override.payable_fraction||0)
+          payableDays+=fraction
+          if(override.attendance_status==='present')presentDays+=fraction
+          if(override.attendance_status==='absent')absentDays+=1
+          if(override.attendance_status==='half_day')halfDays+=1
+          if(override.attendance_status==='leave'&&override.is_paid_leave)paidLeaveDays+=fraction
+        }else if(worked>0){
+          const hrs=worked/60
+          if(hrs<Number(settings.half_day_threshold_hours)){payableDays+=0.5;halfDays+=1}
+          else{payableDays+=1;presentDays+=1}
+        }else{
+          absentDays+=1
+        }
+        const expected=Number(settings.standard_daily_hours)*60
+        if(worked>expected)overtimeHours+=(worked-expected)/60
+      }
+      const actualHours=totalMinutes/60
+      const paidLeaveHours=paidLeaveDays*Number(settings.standard_daily_hours)
+      const rate=Number(employee.basic_salary||0)
+      let basicAmount=0,hourlyBase=0
+      if(employee.salary_basis==='monthly'){
+        basicAmount=rate*payableDays/Number(settings.monthly_salary_divisor)
+        hourlyBase=rate/Number(settings.monthly_salary_divisor)/Number(settings.standard_daily_hours)
+      }else if(employee.salary_basis==='daily'){
+        basicAmount=rate*payableDays
+        hourlyBase=rate/Number(settings.standard_daily_hours)
+      }else{
+        basicAmount=rate*(actualHours+paidLeaveHours)
+        hourlyBase=rate
+      }
+      const overtimeAmount=overtimeHours*hourlyBase*Number(settings.overtime_multiplier)
+      const incentiveAmount=records.incentive_entries
+        .filter(x=>x.employee_id===employee.id&&String(x.payroll_month).slice(0,7)===month.slice(0,7)&&x.approval_status==='approved')
+        .reduce((sum,x)=>sum+Number(x.amount||0),0)
+      const issuedAdvances=records.employee_advances
+        .filter(x=>x.employee_id===employee.id&&x.approval_status==='approved'&&x.advance_date<=periodEnd)
+        .reduce((sum,x)=>sum+Number(x.amount||0),0)
+      const previousDeductions=records.payroll_items
+        .filter(x=>x.employee_id===employee.id&&x.payroll_run_id!==runId)
+        .filter(x=>{
+          const prevRun=records.payroll_runs.find(r=>r.id===x.payroll_run_id)
+          return prevRun&&String(prevRun.payroll_month).slice(0,10)<month&&['approved','paid'].includes(prevRun.status)
+        })
+        .reduce((sum,x)=>sum+Number(x.advance_deduction||0),0)
+      const advanceOpening=Math.max(0,issuedAdvances-previousDeductions)
+      const gross=basicAmount+overtimeAmount+incentiveAmount
+      const advanceDeduction=Math.min(advanceOpening,Math.max(0,gross))
+      const netPay=gross-advanceDeduction
+      items.push({
+        organisation_id:workspace.id,payroll_run_id:runId,employee_id:employee.id,contractor_id:employee.contractor_id,
+        payable_days:payableDays,basic_amount:basicAmount,overtime_amount:overtimeAmount,incentive_amount:incentiveAmount,
+        other_earnings:0,advance_deduction:advanceDeduction,other_deductions:0,net_pay:netPay,
+        actual_work_minutes:totalMinutes,overtime_hours:overtimeHours,present_days:presentDays,absent_days:absentDays,
+        paid_leave_days:paidLeaveDays,half_days:halfDays,advance_balance_opening:advanceOpening,
+        advance_balance_closing:advanceOpening-advanceDeduction,
+        calculation_snapshot:{unmatched_punch_count:unmatchedCount,actual_work_minutes:totalMinutes,attendance_source:'approved punches and approved day overrides',salary_basis:employee.salary_basis,monthly_divisor:settings.monthly_salary_divisor,standard_daily_hours:settings.standard_daily_hours,overtime_multiplier:settings.overtime_multiplier,calculated_at:new Date().toISOString()}
+      })
+    }
+    const {error:itemsError}=await supabase.from('payroll_items').insert(items)
+    if(itemsError){setError('Payroll run was created, but detail generation failed: '+itemsError.message);await refresh(workspace.id);return}
+    const gross=items.reduce((s,x)=>s+x.basic_amount+x.overtime_amount+x.incentive_amount+x.other_earnings,0)
+    const deductions=items.reduce((s,x)=>s+x.advance_deduction+x.other_deductions,0)
+    const net=items.reduce((s,x)=>s+x.net_pay,0)
+    const {error:sumError}=await supabase.from('payroll_runs').update({total_gross:gross,total_deductions:deductions,total_net:net}).eq('id',runId).eq('organisation_id',workspace.id)
+    if(sumError){setError('Payroll details were generated, but totals could not be updated: '+sumError.message);return}
+    setNotice('Draft payroll generated for '+month.slice(0,7)+'. Review payable days, exceptions, overtime, incentives and advance deductions before approval.')
+    await refresh(workspace.id)
+  }
+
+  const createSettlements=async()=>{
+    if(!supabase||!workspace||demoMode)return
+    setError('');setNotice('')
+    const run=[...records.payroll_runs].filter(r=>['draft','review','approved'].includes(r.status)).sort((a,b)=>String(b.payroll_month).localeCompare(String(a.payroll_month)))[0]
+    if(!run){setError('Generate a payroll run before creating contractor settlements.');return}
+    const periodStart=String(run.period_start||run.payroll_month).slice(0,10),periodEnd=String(run.period_end||lastOfMonth(periodStart)).slice(0,10)
+    const payrollItems=records.payroll_items.filter(i=>i.payroll_run_id===run.id)
+    if(!payrollItems.length){setError('This payroll run has no payroll detail rows.');return}
+    const existing=records.contractor_settlements.filter(s=>s.payroll_run_id===run.id)
+    const toInsert:any[]=[]
+    for(const contractor of records.contractors.filter(c=>c.is_active)){
+      const employeeItems=payrollItems.filter(i=>i.contractor_id===contractor.id)
+      if(!employeeItems.length)continue
+      if(existing.some(s=>s.contractor_id===contractor.id)){
+        setError('Some settlements already exist for this payroll period. Existing settlements were not overwritten.');return
+      }
+      const previous=records.contractor_settlements
+        .filter(s=>s.contractor_id===contractor.id&&s.payroll_run_id!==run.id&&['approved','paid','carried_forward'].includes(s.status))
+        .filter(s=>{
+          const prev=records.payroll_runs.find(r=>r.id===s.payroll_run_id)
+          return prev&&String(prev.payroll_month).slice(0,10)<periodStart
+        })
+        .sort((a,b)=>{
+          const ar=records.payroll_runs.find(r=>r.id===a.payroll_run_id),br=records.payroll_runs.find(r=>r.id===b.payroll_run_id)
+          return String(br?.payroll_month||'').localeCompare(String(ar?.payroll_month||''))
+        })[0]
+      const opening=previous?Number(previous.closing_advance||0):Number(contractor.opening_advance_balance||0)
+      const newAdvances=records.contractor_advances
+        .filter(a=>a.contractor_id===contractor.id&&a.advance_date>=periodStart&&a.advance_date<=periodEnd)
+        .reduce((s,a)=>s+Number(a.amount||0),0)
+      const netPayroll=employeeItems.reduce((s,i)=>s+Number(i.net_pay||0),0)
+      toInsert.push({
+        organisation_id:workspace.id,payroll_run_id:run.id,contractor_id:contractor.id,
+        opening_advance:opening,new_advances:newAdvances,net_employee_payroll:netPayroll,
+        settlement_balance:opening+newAdvances-netPayroll,status:'pending_approval'
+      })
+    }
+    if(!toInsert.length){setError('No contractor-linked payroll details were found.');return}
+    const {error:e}=await supabase.from('contractor_settlements').insert(toInsert)
+    if(e){setError(e.message);return}
+    setNotice('Contractor settlement statements created. Each statement requires administrator approval.')
+    await refresh(workspace.id)
+  }
+
   const approveRecord=async(row:any)=>{
     if(!supabase||!workspace)return
-    const patch=current==='payroll_runs'?{status:'approved',approved_by:sessionUser.id,approved_at:new Date().toISOString()}:{status:'approved',approved_by:sessionUser.id,approved_at:new Date().toISOString()}
-    const {error:e}=await supabase.from(current).update(patch).eq('id',row.id).eq('organisation_id',workspace.id)
-    if(e)setError(e.message);else{setNotice('Record approved.');await refresh(workspace.id)}
+    const now=new Date().toISOString()
+    if(current==='payroll_runs'){
+      const {error:e}=await supabase.from('payroll_runs').update({status:'approved',approved_by:sessionUser.id,approved_at:now,locked_at:now,lock_reason:'Approved by authorised user'}).eq('id',row.id).eq('organisation_id',workspace.id)
+      if(e)setError(e.message);else{setNotice('Payroll approved and locked.');await refresh(workspace.id)}
+      return
+    }
+    if(current==='contractor_settlements'){
+      const balance=Number(row.settlement_balance||0)
+      const payable=Math.max(0,-balance),closing=Math.max(0,balance)
+      const nextMonth=(()=>{const d=new Date(String(records.payroll_runs.find(x=>x.id===row.payroll_run_id)?.payroll_month||today()).slice(0,10)+'T00:00:00');d.setMonth(d.getMonth()+1);return firstOfMonth(d.toISOString().slice(0,10))})()
+      const patch:any={
+        status:payable>0?'approved':'carried_forward',
+        closing_advance:closing,payable_amount:payable,approved_by:sessionUser.id,
+        approved_at:now,locked_at:now,carry_forward_date:payable>0?null:nextMonth
+      }
+      const {error:e}=await supabase.from('contractor_settlements').update(patch).eq('id',row.id).eq('organisation_id',workspace.id)
+      if(e){setError(e.message);return}
+      if(payable>0){
+        const contractor=records.contractors.find(x=>x.id===row.contractor_id)
+        const run=records.payroll_runs.find(x=>x.id===row.payroll_run_id)
+        const month=String(run?.payroll_month||today()).slice(0,7).replace('-','')
+        const code=String(contractor?.contractor_code||row.contractor_id.slice(0,6)).replace(/[^a-zA-Z0-9]/g,'').slice(0,8).toUpperCase()
+        const voucherNumber='PV-'+month+'-'+code+'-'+row.id.slice(0,4).toUpperCase()
+        const {error:voucherError}=await supabase.from('payment_vouchers').insert({
+          organisation_id:workspace.id,settlement_id:row.id,voucher_number:voucherNumber,voucher_date:today(),
+          contractor_id:row.contractor_id,amount:payable,status:'prepared',prepared_by:sessionUser.id,
+          remarks:'Generated from approved contractor settlement'
+        })
+        if(voucherError)setError('Settlement approved, but payment voucher creation failed: '+voucherError.message)
+        else setNotice('Settlement approved. Payment voucher '+voucherNumber+' generated.')
+      }else setNotice('Settlement approved. Excess contractor advance carried forward to '+nextMonth+'.')
+      await refresh(workspace.id)
+      return
+    }
+    if(current==='incentive_entries'||current==='attendance_day_overrides'){
+      const patch={approval_status:'approved',approved_by:sessionUser.id,approved_at:now}
+      const {error:e}=await supabase.from(current).update(patch).eq('id',row.id).eq('organisation_id',workspace.id)
+      if(e)setError(e.message);else{setNotice('Record approved.');await refresh(workspace.id)}
+    }
+  }
+
+  const markVoucherPaid=async(row:any)=>{
+    if(!supabase||!workspace)return
+    const now=new Date().toISOString()
+    const {error:e}=await supabase.from('payment_vouchers').update({status:'paid',paid_by:sessionUser.id,paid_at:now}).eq('id',row.id).eq('organisation_id',workspace.id)
+    if(e){setError(e.message);return}
+    await supabase.from('contractor_settlements').update({status:'paid'}).eq('id',row.settlement_id).eq('organisation_id',workspace.id)
+    setNotice('Payment voucher marked as paid.')
+    await refresh(workspace.id)
   }
   const exportCsv=()=>{
     const headers=config.columns.map(c=>c.label)
