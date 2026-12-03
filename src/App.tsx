@@ -1,250 +1,284 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import {
-  Activity, ArrowDownToLine, ArrowUpRight, Building2, CarFront, Check, ChevronDown,
+  Activity, ArrowUpRight, Building2, CalendarDays, CarFront, Check, ChevronDown,
   CircleHelp, Clock3, HardDrive, LayoutDashboard, LogOut, Menu, Package, Pencil,
-  Plus, Search, Settings, ShieldCheck, Truck, UserRound, Users, X
+  Plus, Search, Settings, ShieldCheck, Truck, Users, Weight, Wrench, X, ClipboardList,
+  UserRound, Wallet, Receipt, ScanFace, Calculator, RefreshCw, FileDown
 } from 'lucide-react'
 import { isSupabaseConfigured, supabase } from './lib/supabase'
 
-type TableName = 'contractors' | 'employees' | 'drivers' | 'suppliers' | 'vehicles'
-type Field = { name: string; label: string; type?: 'text'|'tel'|'number'|'date'|'select'; required?: boolean; options?: { value: string; label: string }[]; placeholder?: string }
-type MasterConfig = { title: string; subtitle: string; singular: string; icon: any; columns: {key:string;label:string}[]; fields: Field[] }
+type TableName =
+  | 'contractors'|'employees'|'drivers'|'suppliers'|'vehicles'
+  | 'shifts'|'shift_assignments'|'attendance_punches'|'employee_advances'|'contractor_advances'
+  | 'payroll_runs'|'payroll_items'|'contractor_settlements'
+  | 'material_measurements'|'supplier_bills'|'outgoing_loads'|'incoming_loads'
+  | 'coir_cakes'|'vehicle_services'|'devices'
+type Field = {
+  name:string; label:string; type?:'text'|'tel'|'number'|'date'|'datetime-local'|'time'|'select'
+  required?:boolean; options?:{value:string;label:string}[]; ref?:TableName; refLabel?:string
+  placeholder?:string; defaultValue?:string
+}
+type Column = {key:string;label:string}
+type Config = {title:string;subtitle:string;singular:string;icon:any;group:string;columns:Column[];fields:Field[]}
 
-const configs: Record<TableName, MasterConfig> = {
-  contractors: {
-    title:'Contractors', subtitle:'Manage contractor details and employee allocations.', singular:'Contractor', icon:Building2,
+const today = () => {
+  const d=new Date(), offset=d.getTimezoneOffset()*60000
+  return new Date(d.getTime()-offset).toISOString().slice(0,10)
+}
+const localDateTime = () => {
+  const d=new Date(), offset=d.getTimezoneOffset()*60000
+  return new Date(d.getTime()-offset).toISOString().slice(0,16)
+}
+const money = (v:unknown) => '₹'+Number(v||0).toLocaleString('en-IN',{maximumFractionDigits:2})
+const fmtDate = (v:unknown) => v ? new Date(String(v).slice(0,10)+'T00:00:00').toLocaleDateString('en-IN') : '—'
+const fmtDateTime = (v:unknown) => v ? new Date(String(v)).toLocaleString('en-IN',{dateStyle:'medium',timeStyle:'short'}) : '—'
+const opts = (values:string[]) => values.map(v=>({value:v,label:v.replaceAll('_',' ').replace(/\b\w/g,m=>m.toUpperCase())}))
+const field = (name:string,label:string,type:Field['type']='text',required=false,extra:Partial<Field>={}):Field => ({name,label,type,required,...extra})
+
+const configs:Record<TableName,Config> = {
+  contractors:{group:'Masters',title:'Contractors',subtitle:'Maintain contractor details and employee allocations.',singular:'Contractor',icon:Building2,
     columns:[{key:'contractor_code',label:'Code'},{key:'name',label:'Contractor Name'},{key:'phone',label:'Phone'},{key:'address',label:'Address'},{key:'is_active',label:'Status'}],
-    fields:[
-      {name:'contractor_code',label:'Contractor Code',placeholder:'e.g. CON-001'},
-      {name:'name',label:'Contractor Name',required:true},
-      {name:'phone',label:'Phone Number',type:'tel'},
-      {name:'address',label:'Address'}
-    ]
-  },
-  employees: {
-    title:'Employees', subtitle:'Maintain employee records, contractor mapping and salary details.', singular:'Employee', icon:Users,
+    fields:[field('contractor_code','Contractor Code', 'text',false,{placeholder:'CON-001'}),field('name','Contractor Name','text',true),field('phone','Phone Number','tel'),field('address','Address')]},
+  employees:{group:'Masters',title:'Employees',subtitle:'Maintain employee records, contractor mapping and salary details.',singular:'Employee',icon:Users,
     columns:[{key:'employee_code',label:'Employee ID'},{key:'full_name',label:'Employee Name'},{key:'contractor_id',label:'Contractor'},{key:'phone',label:'Phone'},{key:'salary_basis',label:'Salary Basis'},{key:'basic_salary',label:'Basic Salary'},{key:'employment_status',label:'Status'}],
-    fields:[
-      {name:'employee_code',label:'Employee ID',required:true,placeholder:'e.g. EMP-001'},
-      {name:'full_name',label:'Employee Name',required:true},
-      {name:'contractor_id',label:'Contractor',type:'select',options:[]},
-      {name:'phone',label:'Phone Number',type:'tel'},
-      {name:'date_of_joining',label:'Date of Joining',type:'date'},
-      {name:'salary_basis',label:'Salary Basis',type:'select',required:true,options:[{value:'monthly',label:'Monthly'},{value:'daily',label:'Daily'},{value:'hourly',label:'Hourly'}]},
-      {name:'basic_salary',label:'Basic Salary (₹)',type:'number',required:true},
-      {name:'employment_status',label:'Employment Status',type:'select',required:true,options:[{value:'active',label:'Active'},{value:'inactive',label:'Inactive'},{value:'exited',label:'Exited'}]}
-    ]
-  },
-  drivers: {
-    title:'Drivers', subtitle:'Register drivers for outgoing and incoming load operations.', singular:'Driver', icon:Truck,
+    fields:[field('employee_code','Employee ID','text',true,{placeholder:'EMP-001'}),field('full_name','Employee Name','text',true),field('contractor_id','Contractor','select',false,{ref:'contractors',refLabel:'name'}),field('phone','Phone Number','tel'),field('date_of_joining','Date of Joining','date'),field('salary_basis','Salary Basis','select',true,{options:opts(['monthly','daily','hourly']),defaultValue:'monthly'}),field('basic_salary','Basic Salary (₹)','number',true,{defaultValue:'0'}),field('employment_status','Employment Status','select',true,{options:opts(['active','inactive','exited']),defaultValue:'active'})]},
+  drivers:{group:'Masters',title:'Drivers',subtitle:'Register drivers for outgoing and incoming load operations.',singular:'Driver',icon:Truck,
     columns:[{key:'driver_code',label:'Driver ID'},{key:'full_name',label:'Driver Name'},{key:'phone',label:'Phone'},{key:'is_active',label:'Status'}],
-    fields:[
-      {name:'driver_code',label:'Driver ID',required:true,placeholder:'e.g. DRV-001'},
-      {name:'full_name',label:'Driver Name',required:true},
-      {name:'phone',label:'Phone Number',type:'tel'}
-    ]
-  },
-  suppliers: {
-    title:'Suppliers', subtitle:'Store supplier contact, address and GST information.', singular:'Supplier', icon:Package,
+    fields:[field('driver_code','Driver ID','text',true,{placeholder:'DRV-001'}),field('full_name','Driver Name','text',true),field('phone','Phone Number','tel')]},
+  suppliers:{group:'Masters',title:'Suppliers',subtitle:'Store supplier contact, address and GST information.',singular:'Supplier',icon:Package,
     columns:[{key:'supplier_code',label:'Supplier Code'},{key:'name',label:'Supplier Name'},{key:'phone',label:'Phone'},{key:'gstin',label:'GSTIN'},{key:'address',label:'Address'}],
-    fields:[
-      {name:'supplier_code',label:'Supplier Code',placeholder:'e.g. SUP-001'},
-      {name:'name',label:'Supplier Name',required:true},
-      {name:'phone',label:'Phone Number',type:'tel'},
-      {name:'gstin',label:'GSTIN'},
-      {name:'address',label:'Address'}
-    ]
-  },
-  vehicles: {
-    title:'Vehicles', subtitle:'Maintain vehicle details and current odometer or running-hour readings.', singular:'Vehicle', icon:CarFront,
+    fields:[field('supplier_code','Supplier Code'),field('name','Supplier Name','text',true),field('phone','Phone Number','tel'),field('gstin','GSTIN'),field('address','Address')]},
+  vehicles:{group:'Masters',title:'Vehicles',subtitle:'Maintain vehicle details and current odometer or running-hour readings.',singular:'Vehicle',icon:CarFront,
     columns:[{key:'vehicle_code',label:'Vehicle ID'},{key:'name',label:'Vehicle Name'},{key:'registration_number',label:'Registration'},{key:'vehicle_type',label:'Type'},{key:'assigned_person',label:'Assigned To'},{key:'current_reading',label:'Current Reading'},{key:'is_active',label:'Status'}],
-    fields:[
-      {name:'vehicle_code',label:'Vehicle ID',required:true,placeholder:'e.g. VEH-001'},
-      {name:'name',label:'Vehicle Name',required:true},
-      {name:'registration_number',label:'Registration Number'},
-      {name:'vehicle_type',label:'Vehicle Type',placeholder:'Tractor, Lorry, Van...'},
-      {name:'assigned_person',label:'Assigned Person'},
-      {name:'current_reading',label:'Current Reading',type:'number',required:true},
-      {name:'reading_unit',label:'Reading Unit',type:'select',required:true,options:[{value:'km',label:'Kilometres (km)'},{value:'hours',label:'Running Hours'}]}
-    ]
-  }
+    fields:[field('vehicle_code','Vehicle ID','text',true,{placeholder:'VEH-001'}),field('name','Vehicle Name','text',true),field('registration_number','Registration Number'),field('vehicle_type','Vehicle Type', 'text',false,{placeholder:'Tractor, Lorry, Van'}),field('assigned_person','Assigned Person'),field('current_reading','Current Reading','number',true,{defaultValue:'0'}),field('reading_unit','Reading Unit','select',true,{options:opts(['km','hours']),defaultValue:'km'})]},
+  shifts:{group:'Attendance & Payroll',title:'Shift Master',subtitle:'Set fixed and overnight shift timings and grace minutes.',singular:'Shift',icon:Clock3,
+    columns:[{key:'shift_name',label:'Shift Name'},{key:'start_time',label:'Start Time'},{key:'end_time',label:'End Time'},{key:'crosses_midnight',label:'Overnight'},{key:'grace_minutes',label:'Grace (min)'},{key:'is_active',label:'Status'}],
+    fields:[field('shift_name','Shift Name','text',true),field('start_time','Start Time','time',true,{defaultValue:'08:00'}),field('end_time','End Time','time',true,{defaultValue:'17:00'}),field('crosses_midnight','Crosses Midnight?','select',true,{options:[{value:'false',label:'No'},{value:'true',label:'Yes'}],defaultValue:'false'}),field('grace_minutes','Grace Minutes','number',true,{defaultValue:'0'})]},
+  shift_assignments:{group:'Attendance & Payroll',title:'Shift Assignments',subtitle:'Assign shifts to employees for a date range or rotation group.',singular:'Shift Assignment',icon:CalendarDays,
+    columns:[{key:'employee_id',label:'Employee'},{key:'shift_id',label:'Shift'},{key:'effective_from',label:'From'},{key:'effective_to',label:'To'},{key:'rotation_group',label:'Rotation Group'}],
+    fields:[field('employee_id','Employee','select',true,{ref:'employees',refLabel:'full_name'}),field('shift_id','Shift','select',true,{ref:'shifts',refLabel:'shift_name'}),field('effective_from','Effective From','date',true,{defaultValue:today()}),field('effective_to','Effective To','date'),field('rotation_group','Rotation Group','text',false,{placeholder:'Optional group name'})]},
+  attendance_punches:{group:'Attendance & Payroll',title:'Attendance Register',subtitle:'Review and record employee IN/OUT punches. Manual entries are marked for approval.',singular:'Attendance Punch',icon:ScanFace,
+    columns:[{key:'employee_id',label:'Employee'},{key:'punch_type',label:'Punch'},{key:'punched_at',label:'Date & Time'},{key:'verification_method',label:'Method'},{key:'verification_status',label:'Verification'}],
+    fields:[field('employee_id','Employee','select',true,{ref:'employees',refLabel:'full_name'}),field('punch_type','Punch Type','select',true,{options:opts(['IN','OUT'])}),field('punched_at','Punch Date & Time','datetime-local',true,{defaultValue:localDateTime()}),field('verification_method','Method','select',true,{options:[{value:'manual',label:'Manual entry'}],defaultValue:'manual'}),field('verification_status','Status','select',true,{options:[{value:'manual_approved',label:'Manual approved'}],defaultValue:'manual_approved'})]},
+  employee_advances:{group:'Attendance & Payroll',title:'Employee Advances',subtitle:'Record employee advances and deductions for payroll.',singular:'Employee Advance',icon:Wallet,
+    columns:[{key:'employee_id',label:'Employee'},{key:'advance_date',label:'Date'},{key:'amount',label:'Amount'},{key:'description',label:'Description'}],
+    fields:[field('employee_id','Employee','select',true,{ref:'employees',refLabel:'full_name'}),field('advance_date','Advance Date','date',true,{defaultValue:today()}),field('amount','Advance Amount (₹)','number',true),field('description','Description')]},
+  contractor_advances:{group:'Attendance & Payroll',title:'Contractor Advances',subtitle:'Record contractor advances only. Weekly contractor payments are not recorded here.',singular:'Contractor Advance',icon:Wallet,
+    columns:[{key:'contractor_id',label:'Contractor'},{key:'advance_date',label:'Date'},{key:'advance_type',label:'Advance Type'},{key:'amount',label:'Amount'},{key:'description',label:'Description'}],
+    fields:[field('contractor_id','Contractor','select',true,{ref:'contractors',refLabel:'name'}),field('advance_date','Advance Date','date',true,{defaultValue:today()}),field('advance_type','Advance Type','select',true,{options:opts(['weekly','other']),defaultValue:'other'}),field('amount','Advance Amount (₹)','number',true),field('description','Description')]},
+  payroll_runs:{group:'Attendance & Payroll',title:'Payroll Runs',subtitle:'Create monthly payroll batches and track review, approval and payment status.',singular:'Payroll Run',icon:Calculator,
+    columns:[{key:'payroll_month',label:'Payroll Month'},{key:'status',label:'Status'},{key:'total_gross',label:'Gross Total'},{key:'total_deductions',label:'Deductions'},{key:'total_net',label:'Net Pay'}],
+    fields:[field('payroll_month','Payroll Month','date',true,{defaultValue:today()}),field('status','Status','select',true,{options:opts(['draft','review','approved','paid','cancelled']),defaultValue:'draft'})]},
+  payroll_items:{group:'Attendance & Payroll',title:'Payroll Details',subtitle:'Enter attendance-based payable days, earnings and deductions for each employee.',singular:'Payroll Item',icon:Receipt,
+    columns:[{key:'payroll_run_id',label:'Payroll Run'},{key:'employee_id',label:'Employee'},{key:'payable_days',label:'Payable Days'},{key:'basic_amount',label:'Basic'},{key:'overtime_amount',label:'Overtime'},{key:'incentive_amount',label:'Incentives'},{key:'advance_deduction',label:'Advance Deduction'},{key:'net_pay',label:'Net Pay'}],
+    fields:[field('payroll_run_id','Payroll Run','select',true,{ref:'payroll_runs',refLabel:'payroll_month'}),field('employee_id','Employee','select',true,{ref:'employees',refLabel:'full_name'}),field('contractor_id','Contractor','select',false,{ref:'contractors',refLabel:'name'}),field('payable_days','Payable Days','number',true,{defaultValue:'0'}),field('basic_amount','Basic Amount (₹)','number',true,{defaultValue:'0'}),field('overtime_amount','Overtime Amount (₹)','number',true,{defaultValue:'0'}),field('incentive_amount','Incentive Amount (₹)','number',true,{defaultValue:'0'}),field('other_earnings','Other Earnings (₹)','number',true,{defaultValue:'0'}),field('advance_deduction','Advance Deduction (₹)','number',true,{defaultValue:'0'}),field('other_deductions','Other Deductions (₹)','number',true,{defaultValue:'0'})]},
+  contractor_settlements:{group:'Attendance & Payroll',title:'Contractor Settlements',subtitle:'Calculate monthly contractor balances. Approval is required before payment.',singular:'Contractor Settlement',icon:ClipboardList,
+    columns:[{key:'contractor_id',label:'Contractor'},{key:'payroll_run_id',label:'Payroll Run'},{key:'opening_advance',label:'Opening Advance'},{key:'new_advances',label:'New Advances'},{key:'net_employee_payroll',label:'Employee Payroll'},{key:'settlement_balance',label:'Balance'},{key:'status',label:'Status'}],
+    fields:[field('payroll_run_id','Payroll Run','select',true,{ref:'payroll_runs',refLabel:'payroll_month'}),field('contractor_id','Contractor','select',true,{ref:'contractors',refLabel:'name'}),field('opening_advance','Opening Advance (₹)','number',true,{defaultValue:'0'}),field('new_advances','New Advances (₹)','number',true,{defaultValue:'0'}),field('net_employee_payroll','Net Employee Payroll (₹)','number',true,{defaultValue:'0'}),field('status','Status','select',true,{options:opts(['pending_approval','approved','paid','carried_forward','rejected']),defaultValue:'pending_approval'}),field('payment_reference','Payment Reference')]},
+  material_measurements:{group:'Materials & Billing',title:'Raw Material Measurements',subtitle:'Calculate square feet and material value from supplier measurements.',singular:'Measurement',icon:Calculator,
+    columns:[{key:'supplier_id',label:'Supplier'},{key:'measurement_date',label:'Date'},{key:'height',label:'Height'},{key:'width',label:'Width'},{key:'dimension_unit',label:'Unit'},{key:'area_sqft',label:'Area (sq ft)'},{key:'rate_per_sqft',label:'Rate / sq ft'},{key:'amount',label:'Amount'}],
+    fields:[field('supplier_id','Supplier','select',false,{ref:'suppliers',refLabel:'name'}),field('measurement_date','Measurement Date','date',true,{defaultValue:today()}),field('height','Height','number',true),field('width','Width','number',true),field('dimension_unit','Dimension Unit','select',true,{options:opts(['ft','in']),defaultValue:'ft'}),field('rate_per_sqft','Rate per Sq Ft (₹)','number',true,{defaultValue:'0'}),field('remarks','Remarks')]},
+  supplier_bills:{group:'Materials & Billing',title:'Supplier Bills',subtitle:'Create supplier bills from measurement totals, tax and additional charges.',singular:'Supplier Bill',icon:Receipt,
+    columns:[{key:'bill_number',label:'Bill No.'},{key:'supplier_id',label:'Supplier'},{key:'bill_date',label:'Bill Date'},{key:'subtotal',label:'Subtotal'},{key:'tax_amount',label:'Tax'},{key:'other_charges',label:'Other Charges'},{key:'net_amount',label:'Net Amount'},{key:'status',label:'Status'}],
+    fields:[field('supplier_id','Supplier','select',false,{ref:'suppliers',refLabel:'name'}),field('bill_number','Bill Number','text',true),field('bill_date','Bill Date','date',true,{defaultValue:today()}),field('subtotal','Subtotal (₹)','number',true,{defaultValue:'0'}),field('tax_amount','Tax Amount (₹)','number',true,{defaultValue:'0'}),field('other_charges','Other Charges (₹)','number',true,{defaultValue:'0'}),field('status','Status','select',true,{options:opts(['draft','confirmed','cancelled']),defaultValue:'draft'})]},
+  outgoing_loads:{group:'Load Operations',title:'Outgoing Load Register',subtitle:'Record each container leaving the facility and its driver.',singular:'Outgoing Load',icon:ArrowUpRight,
+    columns:[{key:'load_number',label:'Load No.'},{key:'driver_id',label:'Driver'},{key:'outgoing_at',label:'Outgoing At'},{key:'quantity',label:'Quantity'},{key:'status',label:'Status'},{key:'remarks',label:'Remarks'}],
+    fields:[field('load_number','Load Number','text',true),field('driver_id','Driver','select',true,{ref:'drivers',refLabel:'full_name'}),field('outgoing_at','Outgoing Date & Time','datetime-local',true,{defaultValue:localDateTime()}),field('quantity','Load Quantity','number',true,{defaultValue:'1'}),field('status','Status','select',true,{options:opts(['outgoing','returned','cancelled']),defaultValue:'outgoing'}),field('remarks','Remarks')]},
+  incoming_loads:{group:'Load Operations',title:'Incoming Load Register',subtitle:'Record returned loads and optionally link them to an outgoing load.',singular:'Incoming Load',icon:ArrowUpRight,
+    columns:[{key:'driver_id',label:'Driver'},{key:'outgoing_load_id',label:'Outgoing Load'},{key:'incoming_at',label:'Incoming At'},{key:'quantity',label:'Quantity'},{key:'remarks',label:'Remarks'}],
+    fields:[field('driver_id','Driver','select',true,{ref:'drivers',refLabel:'full_name'}),field('outgoing_load_id','Link Outgoing Load','select',false,{ref:'outgoing_loads',refLabel:'load_number'}),field('incoming_at','Incoming Date & Time','datetime-local',true,{defaultValue:localDateTime()}),field('quantity','Returned Quantity','number',true,{defaultValue:'1'}),field('remarks','Remarks')]},
+  coir_cakes:{group:'Production',title:'Coir Cake Weight Entry',subtitle:'Capture each cake’s actual weight and compare it with the expected 5 kg.',singular:'Coir Cake Entry',icon:Weight,
+    columns:[{key:'cake_code',label:'Cake ID'},{key:'expected_weight_kg',label:'Expected (kg)'},{key:'actual_weight_kg',label:'Actual (kg)'},{key:'operator_name',label:'Operator'},{key:'weighed_at',label:'Weighed At'},{key:'variance',label:'Variance (kg)'}],
+    fields:[field('cake_code','Cake / Production ID','text',true),field('expected_weight_kg','Expected Weight (kg)','number',true,{defaultValue:'5'}),field('actual_weight_kg','Actual Weight (kg)','number',true),field('operator_name','Operator Name'),field('weighed_at','Weighed Date & Time','datetime-local',true,{defaultValue:localDateTime()}),field('remarks','Remarks')]},
+  vehicle_services:{group:'Vehicle Maintenance',title:'Vehicle Maintenance',subtitle:'Record service history, cost and next service due dates or readings.',singular:'Service Record',icon:Wrench,
+    columns:[{key:'vehicle_id',label:'Vehicle'},{key:'service_type',label:'Service Type'},{key:'service_date',label:'Service Date'},{key:'reading_at_service',label:'Reading'},{key:'cost',label:'Cost'},{key:'next_due_date',label:'Next Due Date'},{key:'next_due_reading',label:'Next Due Reading'}],
+    fields:[field('vehicle_id','Vehicle','select',true,{ref:'vehicles',refLabel:'name'}),field('service_type','Service Type','select',true,{options:opts(['oil_service','general_service','repair','tyre_service','other'])}),field('service_date','Service Date','date',true,{defaultValue:today()}),field('reading_at_service','Reading at Service','number'),field('description','Description'),field('service_provider','Service Provider'),field('cost','Service Cost (₹)','number',true,{defaultValue:'0'}),field('next_due_date','Next Due Date','date'),field('next_due_reading','Next Due Reading','number'),field('remarks','Remarks')]},
+  devices:{group:'Device Setup',title:'Device Register',subtitle:'Register the shared Android kiosk device and its assigned location.',singular:'Device',icon:HardDrive,
+    columns:[{key:'device_code',label:'Device Code'},{key:'device_name',label:'Device Name'},{key:'location_label',label:'Location'},{key:'device_type',label:'Type'},{key:'is_active',label:'Status'}],
+    fields:[field('device_code','Device Code','text',true),field('device_name','Device Name','text',true),field('location_label','Location Label'),field('device_type','Device Type','select',true,{options:[{value:'android_kiosk',label:'Android Kiosk'}],defaultValue:'android_kiosk'})]}
 }
 
-const nav: {key:string;label:string;icon:any;table?:TableName}[] = [
-  {key:'dashboard',label:'Dashboard',icon:LayoutDashboard},
-  {key:'contractors',label:'Contractors',icon:Building2,table:'contractors'},
-  {key:'employees',label:'Employees',icon:Users,table:'employees'},
-  {key:'drivers',label:'Drivers',icon:Truck,table:'drivers'},
-  {key:'suppliers',label:'Suppliers',icon:Package,table:'suppliers'},
-  {key:'vehicles',label:'Vehicles',icon:CarFront,table:'vehicles'}
+const tableNames=Object.keys(configs) as TableName[]
+const demoRecords:Record<TableName,any[]> = {
+  contractors:[{id:'demo-con-1',contractor_code:'CON-001',name:'Sample Contractor A',phone:'90000 00001',address:'Pollachi',is_active:true},{id:'demo-con-2',contractor_code:'CON-002',name:'Sample Contractor B',phone:'90000 00002',address:'Kinathukadavu',is_active:true}],
+  employees:[{id:'demo-emp-1',employee_code:'EMP-001',full_name:'Sample Employee One',contractor_id:'demo-con-1',phone:'90000 00101',date_of_joining:'2026-01-10',salary_basis:'monthly',basic_salary:18000,employment_status:'active'},{id:'demo-emp-2',employee_code:'EMP-002',full_name:'Sample Employee Two',contractor_id:'demo-con-1',phone:'90000 00102',date_of_joining:'2026-02-15',salary_basis:'monthly',basic_salary:16000,employment_status:'active'},{id:'demo-emp-3',employee_code:'EMP-003',full_name:'Sample Employee Three',contractor_id:'demo-con-2',phone:'90000 00103',date_of_joining:'2026-03-01',salary_basis:'daily',basic_salary:650,employment_status:'active'}],
+  drivers:[{id:'demo-drv-1',driver_code:'DRV-001',full_name:'Sample Driver One',phone:'90000 00201',is_active:true},{id:'demo-drv-2',driver_code:'DRV-002',full_name:'Sample Driver Two',phone:'90000 00202',is_active:true}],
+  suppliers:[{id:'demo-sup-1',supplier_code:'SUP-001',name:'Sample Coir Supplier',phone:'90000 00301',gstin:'',address:'Pollachi'},{id:'demo-sup-2',supplier_code:'SUP-002',name:'Sample Raw Material Supplier',phone:'90000 00302',gstin:'',address:'Coimbatore'}],
+  vehicles:[{id:'demo-veh-1',vehicle_code:'VEH-001',name:'Sample Tractor',registration_number:'TN 41 XX 0001',vehicle_type:'Tractor',assigned_person:'Sample Driver One',current_reading:1250,reading_unit:'hours',is_active:true},{id:'demo-veh-2',vehicle_code:'VEH-002',name:'Sample Lorry',registration_number:'TN 41 XX 0002',vehicle_type:'Lorry',assigned_person:'Sample Driver Two',current_reading:42800,reading_unit:'km',is_active:true}],
+  shifts:[{id:'demo-shift-1',shift_name:'General Shift',start_time:'08:00',end_time:'17:00',crosses_midnight:false,grace_minutes:10,is_active:true}],
+  shift_assignments:[{id:'demo-sa-1',employee_id:'demo-emp-1',shift_id:'demo-shift-1',effective_from:today(),effective_to:null,rotation_group:'A'}],
+  attendance_punches:[{id:'demo-p-1',employee_id:'demo-emp-1',punch_type:'IN',punched_at:new Date().toISOString(),verification_method:'manual',verification_status:'manual_approved'}],
+  employee_advances:[{id:'demo-ea-1',employee_id:'demo-emp-1',advance_date:today(),amount:1000,description:'Sample advance'}],
+  contractor_advances:[{id:'demo-ca-1',contractor_id:'demo-con-1',advance_date:today(),advance_type:'other',amount:5000,description:'Sample contractor advance'}],
+  payroll_runs:[{id:'demo-pr-1',payroll_month:today(),status:'draft',total_gross:34000,total_deductions:1000,total_net:33000}],
+  payroll_items:[{id:'demo-pi-1',payroll_run_id:'demo-pr-1',employee_id:'demo-emp-1',contractor_id:'demo-con-1',payable_days:26,basic_amount:18000,overtime_amount:0,incentive_amount:0,other_earnings:0,advance_deduction:1000,other_deductions:0,net_pay:17000}],
+  contractor_settlements:[{id:'demo-cs-1',contractor_id:'demo-con-1',payroll_run_id:'demo-pr-1',opening_advance:10000,new_advances:5000,net_employee_payroll:12000,settlement_balance:3000,status:'pending_approval'}],
+  material_measurements:[{id:'demo-mm-1',supplier_id:'demo-sup-2',measurement_date:today(),height:10,width:8,dimension_unit:'ft',area_sqft:80,rate_per_sqft:8,amount:640,remarks:'Sample measurement'}],
+  supplier_bills:[{id:'demo-sb-1',bill_number:'BILL-001',supplier_id:'demo-sup-2',bill_date:today(),subtotal:640,tax_amount:0,other_charges:0,net_amount:640,status:'draft'}],
+  outgoing_loads:[{id:'demo-ol-1',load_number:'LOAD-001',driver_id:'demo-drv-1',outgoing_at:new Date().toISOString(),quantity:1,status:'outgoing',remarks:'Sample load'}],
+  incoming_loads:[{id:'demo-il-1',driver_id:'demo-drv-1',outgoing_load_id:'demo-ol-1',incoming_at:new Date().toISOString(),quantity:1,remarks:'Sample returned load'}],
+  coir_cakes:[{id:'demo-cc-1',cake_code:'CAKE-001',expected_weight_kg:5,actual_weight_kg:5.1,operator_name:'Sample Operator',weighed_at:new Date().toISOString(),remarks:''}],
+  vehicle_services:[{id:'demo-vs-1',vehicle_id:'demo-veh-1',service_type:'oil_service',service_date:today(),reading_at_service:1250,service_provider:'Sample Workshop',cost:2500,next_due_date:'2027-03-03',next_due_reading:1500,remarks:''}],
+  devices:[{id:'demo-dev-1',device_code:'KIOSK-001',device_name:'Shared Android Kiosk',device_type:'android_kiosk',location_label:'Main Production Floor',is_active:true}]
+}
+const emptyRecords=()=>Object.fromEntries(tableNames.map(t=>[t,[]])) as Record<TableName,any[]>
+const navGroups=[
+  {name:'Overview',items:[{key:'dashboard',label:'Dashboard',icon:LayoutDashboard}]},
+  {name:'Masters',items:tableNames.filter(t=>configs[t].group==='Masters').map(t=>({key:t,label:configs[t].title,icon:configs[t].icon}))},
+  {name:'Attendance & Payroll',items:tableNames.filter(t=>configs[t].group==='Attendance & Payroll').map(t=>({key:t,label:configs[t].title,icon:configs[t].icon}))},
+  {name:'Operations',items:tableNames.filter(t=>['Materials & Billing','Load Operations','Production','Vehicle Maintenance','Device Setup'].includes(configs[t].group)).map(t=>({key:t,label:configs[t].title,icon:configs[t].icon}))}
 ]
 
-const blank = (table:TableName) => Object.fromEntries(configs[table].fields.map(f=>[f.name, f.name==='salary_basis'?'monthly':f.name==='employment_status'?'active':f.name==='reading_unit'?'km':f.name==='basic_salary'||f.name==='current_reading'?'0':'']))
-const money = (value: unknown) => '₹' + Number(value || 0).toLocaleString('en-IN', {maximumFractionDigits:2})
-const dateText = (value: unknown) => value ? new Date(String(value)+'T00:00:00').toLocaleDateString('en-IN') : '—'
-
 export default function App() {
-  const [sessionUser,setSessionUser] = useState<any>(null)
-  const [checking,setChecking] = useState(true)
-  const [demoMode,setDemoMode] = useState(true)
-  const [workspace,setWorkspace] = useState<{id:string;name:string;role:string}|null>(null)
-  const [workspaceError,setWorkspaceError] = useState('')
-  const [active,setActive] = useState('dashboard')
-  const [records,setRecords] = useState<Record<TableName,any[]>>({
-    contractors:[
-      {id:'demo-con-1',contractor_code:'CON-001',name:'Sample Contractor A',phone:'90000 00001',address:'Pollachi',is_active:true},
-      {id:'demo-con-2',contractor_code:'CON-002',name:'Sample Contractor B',phone:'90000 00002',address:'Kinathukadavu',is_active:true}
-    ],
-    employees:[
-      {id:'demo-emp-1',employee_code:'EMP-001',full_name:'Sample Employee One',contractor_id:'demo-con-1',phone:'90000 00101',date_of_joining:'2026-01-10',salary_basis:'monthly',basic_salary:18000,employment_status:'active'},
-      {id:'demo-emp-2',employee_code:'EMP-002',full_name:'Sample Employee Two',contractor_id:'demo-con-1',phone:'90000 00102',date_of_joining:'2026-02-15',salary_basis:'monthly',basic_salary:16000,employment_status:'active'},
-      {id:'demo-emp-3',employee_code:'EMP-003',full_name:'Sample Employee Three',contractor_id:'demo-con-2',phone:'90000 00103',date_of_joining:'2026-03-01',salary_basis:'daily',basic_salary:650,employment_status:'active'}
-    ],
-    drivers:[
-      {id:'demo-drv-1',driver_code:'DRV-001',full_name:'Sample Driver One',phone:'90000 00201',is_active:true},
-      {id:'demo-drv-2',driver_code:'DRV-002',full_name:'Sample Driver Two',phone:'90000 00202',is_active:true}
-    ],
-    suppliers:[
-      {id:'demo-sup-1',supplier_code:'SUP-001',name:'Sample Coir Supplier',phone:'90000 00301',gstin:'',address:'Pollachi'},
-      {id:'demo-sup-2',supplier_code:'SUP-002',name:'Sample Raw Material Supplier',phone:'90000 00302',gstin:'',address:'Coimbatore'}
-    ],
-    vehicles:[
-      {id:'demo-veh-1',vehicle_code:'VEH-001',name:'Sample Tractor',registration_number:'TN 41 XX 0001',vehicle_type:'Tractor',assigned_person:'Sample Driver One',current_reading:1250,reading_unit:'hours',is_active:true},
-      {id:'demo-veh-2',vehicle_code:'VEH-002',name:'Sample Lorry',registration_number:'TN 41 XX 0002',vehicle_type:'Lorry',assigned_person:'Sample Driver Two',current_reading:42800,reading_unit:'km',is_active:true}
-    ]
-  })
-  const [loading,setLoading] = useState(false)
-  const [search,setSearch] = useState('')
-  const [modal,setModal] = useState(false)
-  const [editing,setEditing] = useState<any>(null)
-  const [form,setForm] = useState<Record<string,string>>({})
-  const [saving,setSaving] = useState(false)
-  const [error,setError] = useState('')
-  const [notice,setNotice] = useState('')
-  const [email,setEmail] = useState('')
-  const [password,setPassword] = useState('')
-  const [authBusy,setAuthBusy] = useState(false)
-  const [mobileNav,setMobileNav] = useState(false)
+  const [sessionUser,setSessionUser]=useState<any>(null)
+  const [checking,setChecking]=useState(true)
+  const [demoMode,setDemoMode]=useState(true)
+  const [workspace,setWorkspace]=useState<{id:string;name:string;role:string}|null>(null)
+  const [workspaceError,setWorkspaceError]=useState('')
+  const [active,setActive]=useState('dashboard')
+  const [records,setRecords]=useState<Record<TableName,any[]>>(demoRecords)
+  const [loading,setLoading]=useState(false)
+  const [search,setSearch]=useState('')
+  const [modal,setModal]=useState(false)
+  const [editing,setEditing]=useState<any>(null)
+  const [form,setForm]=useState<Record<string,string>>({})
+  const [saving,setSaving]=useState(false)
+  const [error,setError]=useState('')
+  const [notice,setNotice]=useState('')
+  const [email,setEmail]=useState('')
+  const [password,setPassword]=useState('')
+  const [authBusy,setAuthBusy]=useState(false)
+  const [mobileNav,setMobileNav]=useState(false)
 
   useEffect(()=>{
-    if (!supabase) { setChecking(false); setDemoMode(true); return }
+    if(!supabase){setChecking(false);setDemoMode(true);return}
     supabase.auth.getSession().then(({data})=>{
-      const user=data.session?.user ?? null
-      setSessionUser(user)
-      setDemoMode(!user)
+      const user=data.session?.user??null
+      setSessionUser(user);setDemoMode(!user)
     }).finally(()=>setChecking(false))
-    const {data:{subscription}} = supabase.auth.onAuthStateChange((_event,s)=>{
-      const user=s?.user ?? null
-      setSessionUser(user)
-      setDemoMode(!user)
+    const {data:{subscription}}=supabase.auth.onAuthStateChange((_event,s)=>{
+      const user=s?.user??null;setSessionUser(user);setDemoMode(!user)
     })
     return ()=>subscription.unsubscribe()
   },[])
 
   useEffect(()=>{
-    if (!sessionUser || demoMode || !supabase) { setWorkspace(null); return }
+    if(!sessionUser||demoMode||!supabase){setWorkspace(null);return}
     let cancelled=false
     const init=async()=>{
       setWorkspaceError('')
       const {data:membership,error:membershipError}=await supabase!.from('organisation_members').select('organisation_id,role').eq('user_id',sessionUser.id).maybeSingle()
-      if (membershipError || !membership) { if(!cancelled)setWorkspaceError(membershipError?.message || 'No organisation access is assigned to this account.'); return }
+      if(membershipError||!membership){if(!cancelled)setWorkspaceError(membershipError?.message||'No organisation access is assigned to this account.');return}
       const {data:org,error:orgError}=await supabase!.from('organisations').select('id,name').eq('id',membership.organisation_id).single()
-      if (cancelled) return
-      if (orgError || !org) { setWorkspaceError(orgError?.message || 'Could not load organisation.'); return }
+      if(cancelled)return
+      if(orgError||!org){setWorkspaceError(orgError?.message||'Could not load organisation.');return}
       setWorkspace({id:org.id,name:org.name,role:membership.role})
     }
     init()
     return ()=>{cancelled=true}
-  },[sessionUser])
+  },[sessionUser,demoMode])
 
-  const refresh = async (orgId:string) => {
-    if (!supabase) return
+  const refresh=async(orgId:string)=>{
+    if(!supabase)return
     setLoading(true)
-    const tables:TableName[]=['contractors','employees','drivers','suppliers','vehicles']
-    const results=await Promise.all(tables.map(t=>supabase!.from(t).select('*').eq('organisation_id',orgId).order('created_at',{ascending:false})))
-    const next={} as Record<TableName,any[]>
+    const results=await Promise.all(tableNames.map(t=>supabase!.from(t).select('*').eq('organisation_id',orgId).order('created_at',{ascending:false})))
+    const next=emptyRecords()
     let failure=''
-    tables.forEach((t,i)=>{ next[t]=results[i].data ?? []; if(results[i].error && !failure)failure=results[i].error!.message })
-    setRecords(next)
-    setLoading(false)
+    tableNames.forEach((t,i)=>{next[t]=results[i].data??[];if(results[i].error&&!failure)failure=results[i].error!.message})
+    setRecords(next);setLoading(false)
     if(failure)setError(failure)
   }
+  useEffect(()=>{if(workspace)refresh(workspace.id)},[workspace?.id])
 
-  useEffect(()=>{ if(workspace) refresh(workspace.id) },[workspace?.id])
-
-  const current = active as TableName
-  const config = configs[current]
-  const rows = config ? records[current] : []
-  const filtered = useMemo(()=>{
+  const config=configs[active as TableName]
+  const current=active as TableName
+  const rows=config?records[current]:[]
+  const filtered=useMemo(()=>{
     const q=search.trim().toLowerCase()
     if(!q)return rows
     return rows.filter(row=>Object.values(row).some(v=>String(v??'').toLowerCase().includes(q)))
   },[rows,search])
-
-  const contractorName = (id:string) => records.contractors.find(c=>c.id===id)?.name || '—'
-  const showModal = (row?:any) => {
-    setEditing(row ?? null)
-    const values=blank(current)
-    if(row) Object.keys(values).forEach(k=>values[k]=row[k]===null||row[k]===undefined?'':String(row[k]))
-    if(current==='contractors'||current==='drivers'||current==='vehicles') { /* status defaults in database */ }
-    setForm(values); setError(''); setModal(true)
+  const referenceOptions=(ref:TableName, labelKey:string)=>records[ref].map(r=>({value:String(r.id),label:String(r[labelKey]??r.id)}))
+  const referenceLabel=(table:TableName,key:string,value:any)=>{
+    if(!value)return '—'
+    if(key==='contractor_id')return records.contractors.find(x=>x.id===value)?.name||'—'
+    if(key==='employee_id')return records.employees.find(x=>x.id===value)?.full_name||'—'
+    if(key==='driver_id')return records.drivers.find(x=>x.id===value)?.full_name||'—'
+    if(key==='supplier_id')return records.suppliers.find(x=>x.id===value)?.name||'—'
+    if(key==='vehicle_id')return records.vehicles.find(x=>x.id===value)?.name||'—'
+    if(key==='shift_id')return records.shifts.find(x=>x.id===value)?.shift_name||'—'
+    if(key==='payroll_run_id')return fmtDate(value?records.payroll_runs.find(x=>x.id===value)?.payroll_month:null)
+    if(key==='outgoing_load_id')return records.outgoing_loads.find(x=>x.id===value)?.load_number||'—'
+    return '—'
   }
-  const signIn = async (e:FormEvent) => {
-    e.preventDefault()
-    if(!supabase)return
+  const blank=(table:TableName)=>{
+    const values:Record<string,string>={}
+    configs[table].fields.forEach(f=>values[f.name]=f.defaultValue??'')
+    if(table==='payroll_runs')values.status='draft'
+    return values
+  }
+  const showModal=(row?:any)=>{
+    setEditing(row??null)
+    const values=blank(current)
+    if(row)Object.keys(values).forEach(k=>values[k]=row[k]===null||row[k]===undefined?'':String(row[k]).slice(0,configs[current].fields.find(f=>f.name===k)?.type==='datetime-local'?16:undefined))
+    setForm(values);setError('');setModal(true)
+  }
+  const signIn=async(e:FormEvent)=>{
+    e.preventDefault();if(!supabase)return
     setAuthBusy(true);setError('')
-    const {error}=await supabase.auth.signInWithPassword({email:email.trim(),password})
-    if(error)setError(error.message)
+    const {error:e1}=await supabase.auth.signInWithPassword({email:email.trim(),password})
+    if(e1)setError(e1.message)
     setAuthBusy(false)
   }
-  const signOut = async()=>{
+  const signOut=async()=>{
     await supabase?.auth.signOut()
-    setWorkspace(null)
-    setDemoMode(true)
-    setRecords({
-      contractors:[
-        {id:'demo-con-1',contractor_code:'CON-001',name:'Sample Contractor A',phone:'90000 00001',address:'Pollachi',is_active:true},
-        {id:'demo-con-2',contractor_code:'CON-002',name:'Sample Contractor B',phone:'90000 00002',address:'Kinathukadavu',is_active:true}
-      ],
-      employees:[
-        {id:'demo-emp-1',employee_code:'EMP-001',full_name:'Sample Employee One',contractor_id:'demo-con-1',phone:'90000 00101',date_of_joining:'2026-01-10',salary_basis:'monthly',basic_salary:18000,employment_status:'active'},
-        {id:'demo-emp-2',employee_code:'EMP-002',full_name:'Sample Employee Two',contractor_id:'demo-con-1',phone:'90000 00102',date_of_joining:'2026-02-15',salary_basis:'monthly',basic_salary:16000,employment_status:'active'},
-        {id:'demo-emp-3',employee_code:'EMP-003',full_name:'Sample Employee Three',contractor_id:'demo-con-2',phone:'90000 00103',date_of_joining:'2026-03-01',salary_basis:'daily',basic_salary:650,employment_status:'active'}
-      ],
-      drivers:[
-        {id:'demo-drv-1',driver_code:'DRV-001',full_name:'Sample Driver One',phone:'90000 00201',is_active:true},
-        {id:'demo-drv-2',driver_code:'DRV-002',full_name:'Sample Driver Two',phone:'90000 00202',is_active:true}
-      ],
-      suppliers:[
-        {id:'demo-sup-1',supplier_code:'SUP-001',name:'Sample Coir Supplier',phone:'90000 00301',gstin:'',address:'Pollachi'},
-        {id:'demo-sup-2',supplier_code:'SUP-002',name:'Sample Raw Material Supplier',phone:'90000 00302',gstin:'',address:'Coimbatore'}
-      ],
-      vehicles:[
-        {id:'demo-veh-1',vehicle_code:'VEH-001',name:'Sample Tractor',registration_number:'TN 41 XX 0001',vehicle_type:'Tractor',assigned_person:'Sample Driver One',current_reading:1250,reading_unit:'hours',is_active:true},
-        {id:'demo-veh-2',vehicle_code:'VEH-002',name:'Sample Lorry',registration_number:'TN 41 XX 0002',vehicle_type:'Lorry',assigned_person:'Sample Driver Two',current_reading:42800,reading_unit:'km',is_active:true}
-      ]
-    })
+    setWorkspace(null);setDemoMode(true);setRecords(demoRecords)
   }
-
-  const save = async(e:FormEvent) => {
+  const save=async(e:FormEvent)=>{
     e.preventDefault()
-    if(!supabase||!workspace)return
+    if(!supabase||!workspace||demoMode)return
     setSaving(true);setError('')
     const payload:Record<string,any>={organisation_id:workspace.id}
     configs[current].fields.forEach(f=>{
       const raw=form[f.name]??''
-      payload[f.name]=f.type==='number' ? Number(raw||0) : (raw===''?null:raw)
+      if(f.type==='number')payload[f.name]=raw===''?0:Number(raw)
+      else if(f.type==='select'&&['crosses_midnight'].includes(f.name))payload[f.name]=raw==='true'
+      else if(f.type==='datetime-local')payload[f.name]=raw?new Date(raw).toISOString():null
+      else payload[f.name]=raw===''?null:raw
     })
-    if(current==='contractors'||current==='drivers'||current==='vehicles')payload.is_active=editing?.is_active ?? true
+    if(current==='contractors'||current==='drivers'||current==='vehicles'||current==='shifts'||current==='devices')payload.is_active=editing?.is_active??true
     if(current==='employees')payload.employment_status=form.employment_status||'active'
-    const query=editing
-      ? supabase.from(current).update(payload).eq('id',editing.id).eq('organisation_id',workspace.id)
-      : supabase.from(current).insert(payload)
-    const {error:saveError}=await query
+    if(current==='attendance_punches'){
+      payload.local_punch_date=String(form.punched_at||localDateTime()).slice(0,10)
+      payload.created_by=sessionUser.id
+    }
+    if(current==='employee_advances'||current==='contractor_advances'||current==='payroll_runs')payload.created_by=sessionUser.id
+    if(current==='material_measurements'){
+      const h=Number(form.height),w=Number(form.width),unit=form.dimension_unit
+      payload.area_sqft=unit==='in'?(h*w)/144:h*w
+      payload.amount=payload.area_sqft*Number(form.rate_per_sqft||0)
+    }
+    if(current==='supplier_bills')payload.net_amount=Number(form.subtotal||0)+Number(form.tax_amount||0)+Number(form.other_charges||0)
+    if(current==='payroll_items'){
+      payload.net_pay=Number(form.basic_amount||0)+Number(form.overtime_amount||0)+Number(form.incentive_amount||0)+Number(form.other_earnings||0)-Number(form.advance_deduction||0)-Number(form.other_deductions||0)
+      payload.calculation_snapshot={formula:'basic + overtime + incentives + other earnings - advance deduction - other deductions',calculated_at:new Date().toISOString()}
+    }
+    if(current==='contractor_settlements')payload.settlement_balance=Number(form.opening_advance||0)+Number(form.new_advances||0)-Number(form.net_employee_payroll||0)
+    if(current==='coir_cakes')payload.expected_weight_kg=Number(form.expected_weight_kg||5)
+    const q=editing?supabase.from(current).update(payload).eq('id',editing.id).eq('organisation_id',workspace.id):supabase.from(current).insert(payload)
+    const {error:saveError}=await q
     if(saveError){setError(saveError.message);setSaving(false);return}
+    if(current==='payroll_items'&&form.payroll_run_id){
+      const {data:items}=await supabase.from('payroll_items').select('basic_amount,overtime_amount,incentive_amount,other_earnings,advance_deduction,other_deductions,net_pay').eq('organisation_id',workspace.id).eq('payroll_run_id',form.payroll_run_id)
+      if(items){
+        const gross=items.reduce((s,x)=>s+Number(x.basic_amount)+Number(x.overtime_amount)+Number(x.incentive_amount)+Number(x.other_earnings),0)
+        const deductions=items.reduce((s,x)=>s+Number(x.advance_deduction)+Number(x.other_deductions),0)
+        const net=items.reduce((s,x)=>s+Number(x.net_pay),0)
+        await supabase.from('payroll_runs').update({total_gross:gross,total_deductions:deductions,total_net:net}).eq('id',form.payroll_run_id).eq('organisation_id',workspace.id)
+      }
+    }
     setModal(false);setSaving(false);setNotice(configs[current].singular+' saved successfully.');await refresh(workspace.id)
   }
-
   const toggleStatus=async(row:any)=>{
     if(!supabase||!workspace)return
     let update:any={}
@@ -253,47 +287,80 @@ export default function App() {
     const {error:e}=await supabase.from(current).update(update).eq('id',row.id).eq('organisation_id',workspace.id)
     if(e)setError(e.message);else{setNotice('Status updated.');await refresh(workspace.id)}
   }
-
+  const approveRecord=async(row:any)=>{
+    if(!supabase||!workspace)return
+    const patch=current==='payroll_runs'?{status:'approved',approved_by:sessionUser.id,approved_at:new Date().toISOString()}:{status:'approved',approved_by:sessionUser.id,approved_at:new Date().toISOString()}
+    const {error:e}=await supabase.from(current).update(patch).eq('id',row.id).eq('organisation_id',workspace.id)
+    if(e)setError(e.message);else{setNotice('Record approved.');await refresh(workspace.id)}
+  }
+  const exportCsv=()=>{
+    const headers=config.columns.map(c=>c.label)
+    const values=filtered.map(row=>config.columns.map(c=>{
+      let v=row[c.key]
+      if(c.key.endsWith('_id'))v=referenceLabel(current,c.key,v)
+      else if(['basic_salary','amount','net_amount','cost','total_net','net_pay','settlement_balance'].includes(c.key))v=Number(v||0)
+      return '"'+String(v??'').replaceAll('"','""')+'"'
+    }))
+    const csv=[headers.map(h=>'"'+h+'"').join(','),...values.map(v=>v.join(','))].join('\n')
+    const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8;'}))
+    const a=document.createElement('a');a.href=url;a.download=(current+'-'+today()+'.csv');a.click();URL.revokeObjectURL(url)
+  }
   const cell=(row:any,key:string)=>{
-    if(key==='contractor_id')return contractorName(row[key])
-    if(key==='basic_salary')return money(row[key])
-    if(key==='date_of_joining')return dateText(row[key])
+    if(key.endsWith('_id'))return referenceLabel(current,key,row[key])
     if(key==='is_active')return <span className={'status '+(row[key]?'on':'off')}>{row[key]?'Active':'Inactive'}</span>
     if(key==='employment_status')return <span className={'status '+(row[key]==='active'?'on':'off')}>{row[key]}</span>
-    if(key==='current_reading')return Number(row[key]||0).toLocaleString('en-IN')+' '+(row.reading_unit==='hours'?'hrs':'km')
-    return row[key] || '—'
+    if(key==='status')return <span className={'status '+(['approved','paid','confirmed','returned'].includes(row[key])?'on':'off')}>{String(row[key]||'—').replaceAll('_',' ')}</span>
+    if(['basic_salary','amount','net_amount','total_gross','total_deductions','total_net','basic_amount','overtime_amount','incentive_amount','advance_deduction','net_pay','settlement_balance','cost','rate_per_sqft'].includes(key))return money(row[key])
+    if(['date_of_joining','advance_date','effective_from','effective_to','payroll_month','measurement_date','bill_date','service_date','next_due_date'].includes(key))return fmtDate(row[key])
+    if(['punched_at','outgoing_at','incoming_at','weighed_at','created_at'].includes(key))return fmtDateTime(row[key])
+    if(key==='variance')return (Number(row.actual_weight_kg)-Number(row.expected_weight_kg)).toFixed(2)
+    if(key==='crosses_midnight')return row[key]?'Yes':'No'
+    if(key==='current_reading'||key==='reading_at_service'||key==='next_due_reading')return row[key]??'—'
+    if(key==='area_sqft')return Number(row[key]||0).toFixed(2)
+    return row[key]??'—'
   }
 
-  if(checking) return <div className="loading-screen"><div className="loader"/><p>Opening SVF Exports...</p></div>
-  if(!isSupabaseConfigured) return <div className="loading-screen"><div className="login-card"><ShieldCheck size={34}/><h2>Supabase configuration missing</h2><p>Add the project URL and publishable key as VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY environment variables.</p></div></div>
-  if(!sessionUser && !demoMode) return <div className="auth-page"><div className="auth-art"><div className="brand-mark"><HardDrive size={24}/></div><div><span className="eyebrow">BUSINESS MANAGEMENT SYSTEM</span><h1>Run your operations<br/>with clarity.</h1><p>One workspace for workforce, loads, materials and vehicle operations.</p></div><div className="auth-bottom">SVF EXPORTS <span>•</span> POLLACHI</div></div><form className="login-card" onSubmit={signIn}><div className="brand-small"><span className="brand-mark"><HardDrive size={20}/></span><span>SVF Exports</span></div><h2>Welcome back</h2><p className="muted">Sign in to access your management workspace.</p><label>Email address<input type="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="name@company.com" required autoComplete="username"/></label><label>Password<input type="password" value={password} onChange={e=>setPassword(e.target.value)} placeholder="Enter your password" required autoComplete="current-password"/></label>{error&&<div className="alert">{error}</div>}<button className="primary full" disabled={authBusy}>{authBusy?'Signing in...':'Sign in'} <ArrowUpRight size={17}/></button><p className="login-foot"><ShieldCheck size={14}/> Secure access to SVF Exports</p><button type="button" className="secondary full" onClick={()=>{setDemoMode(true);setError('')}}>Continue without login · Demo mode</button></form></div>
+  if(checking)return <div className="loading-screen"><div className="loader"/><p>Opening SVF Exports...</p></div>
+  if(!isSupabaseConfigured)return <div className="loading-screen"><div className="login-card"><ShieldCheck size={34}/><h2>Supabase configuration missing</h2><p>Set the Supabase project URL and publishable key in Render.</p></div></div>
+  if(!sessionUser&&!demoMode)return <div className="auth-page"><div className="auth-art"><div className="brand-mark"><HardDrive size={24}/></div><div><span className="eyebrow">BUSINESS MANAGEMENT SYSTEM</span><h1>Run your operations<br/>with clarity.</h1><p>One workspace for workforce, loads, materials and vehicle operations.</p></div><div className="auth-bottom">SVF EXPORTS <span>•</span> POLLACHI</div></div><form className="login-card" onSubmit={signIn}><div className="brand-small"><span className="brand-mark"><HardDrive size={20}/></span><span>SVF Exports</span></div><h2>Welcome back</h2><p className="muted">Sign in to access your live company workspace.</p><label>Email address<input type="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="name@company.com" required autoComplete="username"/></label><label>Password<input type="password" value={password} onChange={e=>setPassword(e.target.value)} placeholder="Enter your password" required autoComplete="current-password"/></label>{error&&<div className="alert">{error}</div>}<button className="primary full" disabled={authBusy}>{authBusy?'Signing in...':'Sign in'} <ArrowUpRight size={17}/></button><button type="button" className="secondary full" onClick={()=>{setDemoMode(true);setError('')}}>Back to demo preview</button><p className="login-foot"><ShieldCheck size={14}/> Secure access to SVF Exports</p></form></div>
 
   return <div className="app-shell">
     <aside className={'sidebar '+(mobileNav?'show':'')}>
       <div className="side-brand"><span className="brand-mark"><HardDrive size={21}/></span><div><strong>SVF EXPORTS</strong><small>MANAGEMENT SYSTEM</small></div><button className="icon-btn mobile-close" onClick={()=>setMobileNav(false)}><X size={18}/></button></div>
       <div className="workspace-label">WORKSPACE</div>
       <div className="org-switch"><span className="org-avatar">S</span><span><b>{workspace?.name||'SVF Exports'}</b><small>{workspace?.role||(demoMode?'Demo preview':'User')}</small></span><ChevronDown size={15}/></div>
-      <div className="menu-label">MAIN MENU</div>
-      <nav>{nav.map(item=>{const Icon=item.icon;return <button key={item.key} className={'nav-item '+(active===item.key?'selected':'')} onClick={()=>{setActive(item.key);setSearch('');setMobileNav(false);setError('')}}><Icon size={18}/><span>{item.label}</span>{item.key==='dashboard'&&<span className="nav-dot"/>}</button>})}</nav>
+      <nav>{navGroups.map(group=><div className="nav-group" key={group.name}><div className="menu-label">{group.name.toUpperCase()}</div>{group.items.map(item=>{const Icon=item.icon;return <button key={item.key} className={'nav-item '+(active===item.key?'selected':'')} onClick={()=>{setActive(item.key);setSearch('');setMobileNav(false);setError('')}}><Icon size={17}/><span>{item.label}</span>{item.key==='dashboard'&&<span className="nav-dot"/>}</button>})}</div>)}</nav>
       <div className="sidebar-bottom"><div className="help-card"><CircleHelp size={17}/><div><b>Need assistance?</b><small>Contact your system administrator.</small></div></div><div className="profile"><span className="profile-avatar">{(sessionUser?.email||'D').slice(0,1).toUpperCase()}</span><div><b>{sessionUser?.email||'Demo Preview'}</b><small>{workspace?.role||(demoMode?'Sample data':'Account')}</small></div>{sessionUser&&<button className="icon-btn" title="Sign out" onClick={signOut}><LogOut size={17}/></button>}</div></div>
     </aside>
     {mobileNav&&<button className="scrim" onClick={()=>setMobileNav(false)} aria-label="Close navigation"/>}
     <main className="main-area">
       <header className="topbar"><button className="icon-btn mobile-menu" onClick={()=>setMobileNav(true)}><Menu size={20}/></button><div className="crumb">SVF Exports <span>/</span> {config?.title||'Overview'}</div><div className="top-right"><span className="live-indicator"><i/> {demoMode?'Demo preview':'System connected'}</span>{!sessionUser&&<button className="secondary admin-login" onClick={()=>{setDemoMode(false);setError('')}}>Admin login</button>}<div className="top-avatar">{(sessionUser?.email||'D').slice(0,1).toUpperCase()}</div></div></header>
       <div className="page-content">
-        {demoMode&&<div className="demo-banner"><ShieldCheck size={16}/><span><b>DEMO MODE</b> Sample data only. Changes are disabled and no live company records are shown.</span></div>}
+        {demoMode&&<div className="demo-banner"><ShieldCheck size={16}/><span><b>DEMO MODE</b> Sample data only. Sign in with the admin account to use all modules with real company records.</span></div>}
         {workspaceError&&<div className="alert">{workspaceError}</div>}
         {error&&<div className="alert dismiss"><span>{error}</span><button onClick={()=>setError('')}><X size={15}/></button></div>}
         {notice&&<div className="notice dismiss"><Check size={16}/>{notice}<button onClick={()=>setNotice('')}><X size={15}/></button></div>}
         {active==='dashboard'?<Dashboard records={records} setActive={setActive}/>:config?<>
-          <div className="page-heading"><div><span className="eyebrow">MASTER DATA</span><h1>{config.title}</h1><p>{config.subtitle}</p></div>{!demoMode&&<button className="primary" onClick={()=>showModal()}><Plus size={17}/> Add {config.singular}</button>}</div>
-          <div className="toolbar"><div className="search-box"><Search size={17}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder={'Search '+config.title.toLowerCase()+'...'}/>{search&&<button onClick={()=>setSearch('')}><X size={14}/></button>}</div><div className="toolbar-meta"><span>{demoMode?'Sample records · View only':filtered.length+' records'}</span>{!demoMode&&<button className="secondary" onClick={()=>workspace&&refresh(workspace.id)}><Activity size={15}/> Refresh</button>}</div></div>
-          <div className="table-card"><div className="table-wrap"><table><thead><tr>{config.columns.map(c=><th key={c.key}>{c.label}</th>)}{!demoMode&&<th className="action-col">Actions</th>}</tr></thead><tbody>{loading?<tr><td colSpan={config.columns.length+(demoMode?0:1)} className="empty">Loading records...</td></tr>:filtered.length===0?<tr><td colSpan={config.columns.length+(demoMode?0:1)} className="empty"><span className="empty-icon"><Search size={21}/></span><b>No {config.title.toLowerCase()} found</b><small>{demoMode?'No sample records are available.':'Start by adding your first '+config.singular.toLowerCase()+' record.'}</small>{!demoMode&&<button className="primary small" onClick={()=>showModal()}><Plus size={15}/> Add {config.singular}</button>}</td></tr>:filtered.map(row=><tr key={row.id}>{config.columns.map(c=><td key={c.key}>{cell(row,c.key)}</td>)}{!demoMode&&<td><div className="row-actions"><button className="icon-btn edit-btn" title="Edit" onClick={()=>showModal(row)}><Pencil size={15}/></button>{(current!=='suppliers')&&<button className={'text-action '+((row.is_active===false||row.employment_status==='inactive')?'activate':'deactivate')} onClick={()=>toggleStatus(row)}>{(row.is_active===false||row.employment_status==='inactive')?'Activate':'Deactivate'}</button>}</div></td>}</tr>)}</tbody></table></div><div className="table-footer"><span>Showing {filtered.length} of {rows.length} records</span><span>SVF Exports • Live data</span></div></div>
-        </>:<div className="coming-card"><Settings size={28}/><h2>Module in development</h2><p>This module will be enabled in the next development milestone.</p></div>}
+          <div className="page-heading"><div><span className="eyebrow">{config.group.toUpperCase()}</span><h1>{config.title}</h1><p>{config.subtitle}</p></div>{!demoMode&&<button className="primary" onClick={()=>showModal()}><Plus size={17}/> Add {config.singular}</button>}</div>
+          {current==='attendance_punches'&&<div className="module-note"><ScanFace size={17}/> Web attendance entry is manual/admin-approved. Camera face verification and offline Android kiosk sync are separate development work.</div>}
+          {current==='outgoing_loads'&&<div className="module-note"><Truck size={17}/> Driver records can be selected here. Face scanning from the shared Android device is not yet connected.</div>}
+          {current==='incoming_loads'&&<div className="module-note">You can link an incoming entry to an outgoing load or record it independently.</div>}
+          {current==='contractor_advances'&&<div className="module-note">Record contractor advances only. Weekly contractor payments are excluded from this register.</div>}
+          {current==='contractor_settlements'&&<div className="module-note">Positive balance is carried forward as contractor advance. Negative balance indicates contractor payment due after approval.</div>}
+          {current==='material_measurements'&&<div className="module-note">Area = height × width for feet, or (height × width) ÷ 144 for inches. Amount = area × rate per sq ft.</div>}
+          {current==='payroll_items'&&<div className="module-note">Net pay = basic + overtime + incentives + other earnings − advance deduction − other deductions. Payable days are entered by the admin.</div>}
+          <div className="toolbar"><div className="search-box"><Search size={17}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder={'Search '+config.title.toLowerCase()+'...'}/>{search&&<button onClick={()=>setSearch('')}><X size={14}/></button>}</div><div className="toolbar-meta"><span>{demoMode?'Sample records · View only':filtered.length+' records'}</span>{!demoMode&&<><button className="secondary" onClick={()=>workspace&&refresh(workspace.id)}><RefreshCw size={14}/> Refresh</button><button className="secondary" onClick={exportCsv}><FileDown size={14}/> Export CSV</button></>}</div></div>
+          <div className="table-card"><div className="table-wrap"><table><thead><tr>{config.columns.map(c=><th key={c.key}>{c.label}</th>)}{!demoMode&&<th className="action-col">Actions</th>}</tr></thead><tbody>{loading?<tr><td colSpan={config.columns.length+(demoMode?0:1)} className="empty">Loading records...</td></tr>:filtered.length===0?<tr><td colSpan={config.columns.length+(demoMode?0:1)} className="empty"><span className="empty-icon"><Search size={21}/></span><b>No {config.title.toLowerCase()} found</b><small>{demoMode?'No sample records are available.':'Add your first '+config.singular.toLowerCase()+' record to begin.'}</small>{!demoMode&&<button className="primary small" onClick={()=>showModal()}><Plus size={15}/> Add {config.singular}</button>}</td></tr>:filtered.map(row=><tr key={row.id}>{config.columns.map(c=><td key={c.key}>{cell(row,c.key)}</td>)}{!demoMode&&<td><div className="row-actions"><button className="icon-btn edit-btn" title="Edit" onClick={()=>showModal(row)}><Pencil size={15}/></button>{(current==='contractor_settlements'||current==='payroll_runs')&&(['pending_approval','review','draft'].includes(row.status))&&<button className="text-action activate" onClick={()=>approveRecord(row)}>Approve</button>}{['contractors','drivers','vehicles','employees','shifts','devices'].includes(current)&&<button className={'text-action '+((row.is_active===false||row.employment_status==='inactive')?'activate':'deactivate')} onClick={()=>toggleStatus(row)}>{(row.is_active===false||row.employment_status==='inactive')?'Activate':'Deactivate'}</button>}</div></td>}</tr>)}</tbody></table></div><div className="table-footer"><span>Showing {filtered.length} of {rows.length} records</span><span>{demoMode?'Sample data only':'SVF Exports • Live data'}</span></div></div>
+        </>:null}
       </div>
-      <footer className="footer"><span>© {new Date().getFullYear()} SVF Exports</span><span>Management System <i>•</i> Version 0.2</span></footer>
+      <footer className="footer"><span>© {new Date().getFullYear()} SVF Exports</span><span>Management System <i>•</i> Version 0.3</span></footer>
     </main>
-    {modal&&config&&<div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)setModal(false)}}><form className="modal" onSubmit={save}><div className="modal-head"><div><span className="eyebrow">{editing?'UPDATE RECORD':'NEW MASTER RECORD'}</span><h2>{editing?'Edit':'Add'} {config.singular}</h2></div><button type="button" className="icon-btn" onClick={()=>setModal(false)}><X size={19}/></button></div><div className="form-grid">{config.fields.map(field=>{const options=field.name==='contractor_id'?records.contractors.map(c=>({value:c.id,label:c.name})):field.options;return <label key={field.name} className={field.name==='address'?'span-2':''}>{field.label}{field.type==='select'?<select required={field.required} value={form[field.name]??''} onChange={e=>setForm({...form,[field.name]:e.target.value})}><option value="">Select {field.label.toLowerCase()}</option>{options?.map(o=><option key={o.value} value={o.value}>{o.label}</option>)}</select>:<input type={field.type||'text'} required={field.required} min={field.type==='number'?0:undefined} step={field.type==='number'?'0.01':undefined} placeholder={field.placeholder||''} value={form[field.name]??''} onChange={e=>setForm({...form,[field.name]:e.target.value})}/>}</label>})}</div>{error&&<div className="alert">{error}</div>}<div className="modal-actions"><button type="button" className="secondary" onClick={()=>setModal(false)}>Cancel</button><button className="primary" disabled={saving}>{saving?'Saving...':<><Check size={16}/> Save {config.singular}</>}</button></div></form></div>}
+    {modal&&config&&<div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)setModal(false)}}><form className="modal" onSubmit={save}><div className="modal-head"><div><span className="eyebrow">{editing?'UPDATE RECORD':'NEW MASTER RECORD'}</span><h2>{editing?'Edit':'Add'} {config.singular}</h2></div><button type="button" className="icon-btn" onClick={()=>setModal(false)}><X size={19}/></button></div><div className="form-grid">{config.fields.map(f=>{const options=f.ref?referenceOptions(f.ref,f.refLabel||'name'):f.options;return <label key={f.name} className={['address','description','remarks','payment_reference'].includes(f.name)?'span-2':''}>{f.label}{f.type==='select'?<select required={f.required} value={form[f.name]??''} onChange={e=>setForm({...form,[f.name]:e.target.value})}><option value="">Select {f.label.toLowerCase()}</option>{options?.map(o=><option key={o.value} value={o.value}>{o.label}</option>)}</select>:<input type={f.type||'text'} required={f.required} min={f.type==='number'?0:undefined} step={f.type==='number'?'0.01':undefined} placeholder={f.placeholder||''} value={form[f.name]??''} onChange={e=>setForm({...form,[f.name]:e.target.value})}/>}</label>})}</div>
+      {current==='material_measurements'&&<div className="calc-preview"><span>Calculated area</span><b>{((Number(form.height||0)*Number(form.width||0))/(form.dimension_unit==='in'?144:1)).toFixed(2)} sq ft</b><span>Estimated amount</span><b>{money((Number(form.height||0)*Number(form.width||0))/(form.dimension_unit==='in'?144:1)*Number(form.rate_per_sqft||0))}</b></div>}
+      {current==='supplier_bills'&&<div className="calc-preview"><span>Net bill amount</span><b>{money(Number(form.subtotal||0)+Number(form.tax_amount||0)+Number(form.other_charges||0))}</b></div>}
+      {current==='payroll_items'&&<div className="calc-preview"><span>Calculated net pay</span><b>{money(Number(form.basic_amount||0)+Number(form.overtime_amount||0)+Number(form.incentive_amount||0)+Number(form.other_earnings||0)-Number(form.advance_deduction||0)-Number(form.other_deductions||0))}</b></div>}
+      {current==='contractor_settlements'&&<div className="calc-preview"><span>Settlement balance</span><b>{money(Number(form.opening_advance||0)+Number(form.new_advances||0)-Number(form.net_employee_payroll||0))}</b></div>}
+      {error&&<div className="alert">{error}</div>}<div className="modal-actions"><button type="button" className="secondary" onClick={()=>setModal(false)}>Cancel</button><button className="primary" disabled={saving}>{saving?'Saving...':<><Check size={16}/> Save {config.singular}</>}</button></div></form></div>}
   </div>
 }
 
@@ -301,8 +368,12 @@ function Dashboard({records,setActive}:{records:Record<TableName,any[]>;setActiv
   const cards=[
     {label:'Total Employees',value:records.employees.length,icon:Users,sub:'Registered workforce',go:'employees'},
     {label:'Contractors',value:records.contractors.length,icon:Building2,sub:'Contractor accounts',go:'contractors'},
-    {label:'Drivers',value:records.drivers.length,icon:Truck,sub:'Registered drivers',go:'drivers'},
+    {label:'Outgoing Loads',value:records.outgoing_loads.length,icon:Truck,sub:'Load register entries',go:'outgoing_loads'},
     {label:'Vehicles',value:records.vehicles.length,icon:CarFront,sub:'Fleet records',go:'vehicles'}
   ]
-  return <><div className="page-heading"><div><span className="eyebrow">OVERVIEW</span><h1>Good to see you.</h1><p>Here is the current snapshot of your SVF Exports workspace.</p></div><span className="date-pill"><Clock3 size={15}/>{new Date().toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'numeric'})}</span></div><div className="stat-grid">{cards.map(c=>{const Icon=c.icon;return <button className="stat-card" key={c.label} onClick={()=>setActive(c.go)}><div className="stat-top"><span>{c.label}</span><i><Icon size={19}/></i></div><strong>{c.value.toLocaleString('en-IN')}</strong><small>{c.sub}</small><span className="stat-link">View records <ArrowUpRight size={14}/></span></button>})}</div><div className="dashboard-grid"><div className="panel"><div className="panel-head"><div><h3>Master data</h3><p>Quick access to your business records.</p></div><span className="panel-tag">LIVE</span></div><div className="quick-list">{nav.filter(n=>n.table).map(n=>{const Icon=n.icon;return <button key={n.key} onClick={()=>setActive(n.key)}><span className="quick-icon"><Icon size={17}/></span><span><b>{n.label}</b><small>{records[n.table!].length} records</small></span><ArrowUpRight size={16}/></button>})}</div></div><div className="panel operation-panel"><div className="panel-head"><div><h3>Operations workspace</h3><p>Additional modules planned for rollout.</p></div></div><div className="upcoming-list"><div><span className="upcoming-icon"><Clock3 size={17}/></span><span><b>Attendance & Shifts</b><small>Face verification and shift management</small></span><em>Next phase</em></div><div><span className="upcoming-icon"><Activity size={17}/></span><span><b>Payroll & Settlements</b><small>Employee payroll and contractor balances</small></span><em>Planned</em></div><div><span className="upcoming-icon"><ArrowUpRight size={17}/></span><span><b>Load & Production</b><small>Incoming, outgoing and coir cake entries</small></span><em>Planned</em></div></div></div></div></>
+  const groups=[
+    {title:'Attendance & Payroll',items:['attendance_punches','shifts','shift_assignments','employee_advances','contractor_advances','payroll_runs','payroll_items','contractor_settlements']},
+    {title:'Materials & Operations',items:['material_measurements','supplier_bills','outgoing_loads','incoming_loads','coir_cakes','vehicle_services','devices']}
+  ]
+  return <><div className="page-heading"><div><span className="eyebrow">OVERVIEW</span><h1>Good to see you.</h1><p>Here is the current snapshot of your SVF Exports workspace.</p></div><span className="date-pill"><Clock3 size={15}/>{new Date().toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'numeric'})}</span></div><div className="stat-grid">{cards.map(c=>{const Icon=c.icon;return <button className="stat-card" key={c.label} onClick={()=>setActive(c.go)}><div className="stat-top"><span>{c.label}</span><i><Icon size={19}/></i></div><strong>{c.value.toLocaleString('en-IN')}</strong><small>{c.sub}</small><span className="stat-link">View records <ArrowUpRight size={14}/></span></button>})}</div><div className="dashboard-grid"><div className="panel"><div className="panel-head"><div><h3>Master data</h3><p>Quick access to core business records.</p></div><span className="panel-tag">LIVE</span></div><div className="quick-list">{['contractors','employees','drivers','suppliers','vehicles'].map(key=>{const c=configs[key as TableName],Icon=c.icon;return <button key={key} onClick={()=>setActive(key)}><span className="quick-icon"><Icon size={17}/></span><span><b>{c.title}</b><small>{records[key as TableName].length} records</small></span><ArrowUpRight size={16}/></button>})}</div></div><div className="panel operation-panel"><div className="panel-head"><div><h3>Operations modules</h3><p>Open a module to add or review records.</p></div></div>{groups.map(g=><div className="dash-module-group" key={g.title}><b>{g.title}</b><div className="dash-module-list">{g.items.map(key=>{const c=configs[key as TableName];return <button key={key} onClick={()=>setActive(key)}>{c.title}<span>{records[key as TableName].length}</span></button>})}</div></div>)}</div></div></>
 }
