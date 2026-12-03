@@ -86,10 +86,33 @@ const dateText = (value: unknown) => value ? new Date(String(value)+'T00:00:00')
 export default function App() {
   const [sessionUser,setSessionUser] = useState<any>(null)
   const [checking,setChecking] = useState(true)
+  const [demoMode,setDemoMode] = useState(true)
   const [workspace,setWorkspace] = useState<{id:string;name:string;role:string}|null>(null)
   const [workspaceError,setWorkspaceError] = useState('')
   const [active,setActive] = useState('dashboard')
-  const [records,setRecords] = useState<Record<TableName,any[]>>({contractors:[],employees:[],drivers:[],suppliers:[],vehicles:[]})
+  const [records,setRecords] = useState<Record<TableName,any[]>>({
+    contractors:[
+      {id:'demo-con-1',contractor_code:'CON-001',name:'Sample Contractor A',phone:'90000 00001',address:'Pollachi',is_active:true},
+      {id:'demo-con-2',contractor_code:'CON-002',name:'Sample Contractor B',phone:'90000 00002',address:'Kinathukadavu',is_active:true}
+    ],
+    employees:[
+      {id:'demo-emp-1',employee_code:'EMP-001',full_name:'Sample Employee One',contractor_id:'demo-con-1',phone:'90000 00101',date_of_joining:'2026-01-10',salary_basis:'monthly',basic_salary:18000,employment_status:'active'},
+      {id:'demo-emp-2',employee_code:'EMP-002',full_name:'Sample Employee Two',contractor_id:'demo-con-1',phone:'90000 00102',date_of_joining:'2026-02-15',salary_basis:'monthly',basic_salary:16000,employment_status:'active'},
+      {id:'demo-emp-3',employee_code:'EMP-003',full_name:'Sample Employee Three',contractor_id:'demo-con-2',phone:'90000 00103',date_of_joining:'2026-03-01',salary_basis:'daily',basic_salary:650,employment_status:'active'}
+    ],
+    drivers:[
+      {id:'demo-drv-1',driver_code:'DRV-001',full_name:'Sample Driver One',phone:'90000 00201',is_active:true},
+      {id:'demo-drv-2',driver_code:'DRV-002',full_name:'Sample Driver Two',phone:'90000 00202',is_active:true}
+    ],
+    suppliers:[
+      {id:'demo-sup-1',supplier_code:'SUP-001',name:'Sample Coir Supplier',phone:'90000 00301',gstin:'',address:'Pollachi'},
+      {id:'demo-sup-2',supplier_code:'SUP-002',name:'Sample Raw Material Supplier',phone:'90000 00302',gstin:'',address:'Coimbatore'}
+    ],
+    vehicles:[
+      {id:'demo-veh-1',vehicle_code:'VEH-001',name:'Sample Tractor',registration_number:'TN 41 XX 0001',vehicle_type:'Tractor',assigned_person:'Sample Driver One',current_reading:1250,reading_unit:'hours',is_active:true},
+      {id:'demo-veh-2',vehicle_code:'VEH-002',name:'Sample Lorry',registration_number:'TN 41 XX 0002',vehicle_type:'Lorry',assigned_person:'Sample Driver Two',current_reading:42800,reading_unit:'km',is_active:true}
+    ]
+  })
   const [loading,setLoading] = useState(false)
   const [search,setSearch] = useState('')
   const [modal,setModal] = useState(false)
@@ -104,14 +127,22 @@ export default function App() {
   const [mobileNav,setMobileNav] = useState(false)
 
   useEffect(()=>{
-    if (!supabase) { setChecking(false); return }
-    supabase.auth.getSession().then(({data})=>setSessionUser(data.session?.user ?? null)).finally(()=>setChecking(false))
-    const {data:{subscription}} = supabase.auth.onAuthStateChange((_event,s)=>setSessionUser(s?.user ?? null))
+    if (!supabase) { setChecking(false); setDemoMode(true); return }
+    supabase.auth.getSession().then(({data})=>{
+      const user=data.session?.user ?? null
+      setSessionUser(user)
+      setDemoMode(!user)
+    }).finally(()=>setChecking(false))
+    const {data:{subscription}} = supabase.auth.onAuthStateChange((_event,s)=>{
+      const user=s?.user ?? null
+      setSessionUser(user)
+      setDemoMode(!user)
+    })
     return ()=>subscription.unsubscribe()
   },[])
 
   useEffect(()=>{
-    if (!sessionUser || !supabase) { setWorkspace(null); return }
+    if (!sessionUser || demoMode || !supabase) { setWorkspace(null); return }
     let cancelled=false
     const init=async()=>{
       setWorkspaceError('')
@@ -166,7 +197,34 @@ export default function App() {
     if(error)setError(error.message)
     setAuthBusy(false)
   }
-  const signOut = async()=>{ await supabase?.auth.signOut(); setWorkspace(null);setRecords({contractors:[],employees:[],drivers:[],suppliers:[],vehicles:[]}) }
+  const signOut = async()=>{
+    await supabase?.auth.signOut()
+    setWorkspace(null)
+    setDemoMode(true)
+    setRecords({
+      contractors:[
+        {id:'demo-con-1',contractor_code:'CON-001',name:'Sample Contractor A',phone:'90000 00001',address:'Pollachi',is_active:true},
+        {id:'demo-con-2',contractor_code:'CON-002',name:'Sample Contractor B',phone:'90000 00002',address:'Kinathukadavu',is_active:true}
+      ],
+      employees:[
+        {id:'demo-emp-1',employee_code:'EMP-001',full_name:'Sample Employee One',contractor_id:'demo-con-1',phone:'90000 00101',date_of_joining:'2026-01-10',salary_basis:'monthly',basic_salary:18000,employment_status:'active'},
+        {id:'demo-emp-2',employee_code:'EMP-002',full_name:'Sample Employee Two',contractor_id:'demo-con-1',phone:'90000 00102',date_of_joining:'2026-02-15',salary_basis:'monthly',basic_salary:16000,employment_status:'active'},
+        {id:'demo-emp-3',employee_code:'EMP-003',full_name:'Sample Employee Three',contractor_id:'demo-con-2',phone:'90000 00103',date_of_joining:'2026-03-01',salary_basis:'daily',basic_salary:650,employment_status:'active'}
+      ],
+      drivers:[
+        {id:'demo-drv-1',driver_code:'DRV-001',full_name:'Sample Driver One',phone:'90000 00201',is_active:true},
+        {id:'demo-drv-2',driver_code:'DRV-002',full_name:'Sample Driver Two',phone:'90000 00202',is_active:true}
+      ],
+      suppliers:[
+        {id:'demo-sup-1',supplier_code:'SUP-001',name:'Sample Coir Supplier',phone:'90000 00301',gstin:'',address:'Pollachi'},
+        {id:'demo-sup-2',supplier_code:'SUP-002',name:'Sample Raw Material Supplier',phone:'90000 00302',gstin:'',address:'Coimbatore'}
+      ],
+      vehicles:[
+        {id:'demo-veh-1',vehicle_code:'VEH-001',name:'Sample Tractor',registration_number:'TN 41 XX 0001',vehicle_type:'Tractor',assigned_person:'Sample Driver One',current_reading:1250,reading_unit:'hours',is_active:true},
+        {id:'demo-veh-2',vehicle_code:'VEH-002',name:'Sample Lorry',registration_number:'TN 41 XX 0002',vehicle_type:'Lorry',assigned_person:'Sample Driver Two',current_reading:42800,reading_unit:'km',is_active:true}
+      ]
+    })
+  }
 
   const save = async(e:FormEvent) => {
     e.preventDefault()
@@ -208,28 +266,29 @@ export default function App() {
 
   if(checking) return <div className="loading-screen"><div className="loader"/><p>Opening SVF Exports...</p></div>
   if(!isSupabaseConfigured) return <div className="loading-screen"><div className="login-card"><ShieldCheck size={34}/><h2>Supabase configuration missing</h2><p>Add the project URL and publishable key as VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY environment variables.</p></div></div>
-  if(!sessionUser) return <div className="auth-page"><div className="auth-art"><div className="brand-mark"><HardDrive size={24}/></div><div><span className="eyebrow">BUSINESS MANAGEMENT SYSTEM</span><h1>Run your operations<br/>with clarity.</h1><p>One workspace for workforce, loads, materials and vehicle operations.</p></div><div className="auth-bottom">SVF EXPORTS <span>•</span> POLLACHI</div></div><form className="login-card" onSubmit={signIn}><div className="brand-small"><span className="brand-mark"><HardDrive size={20}/></span><span>SVF Exports</span></div><h2>Welcome back</h2><p className="muted">Sign in to access your management workspace.</p><label>Email address<input type="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="name@company.com" required autoComplete="username"/></label><label>Password<input type="password" value={password} onChange={e=>setPassword(e.target.value)} placeholder="Enter your password" required autoComplete="current-password"/></label>{error&&<div className="alert">{error}</div>}<button className="primary full" disabled={authBusy}>{authBusy?'Signing in...':'Sign in'} <ArrowUpRight size={17}/></button><p className="login-foot"><ShieldCheck size={14}/> Secure access to SVF Exports</p></form></div>
+  if(!sessionUser && !demoMode) return <div className="auth-page"><div className="auth-art"><div className="brand-mark"><HardDrive size={24}/></div><div><span className="eyebrow">BUSINESS MANAGEMENT SYSTEM</span><h1>Run your operations<br/>with clarity.</h1><p>One workspace for workforce, loads, materials and vehicle operations.</p></div><div className="auth-bottom">SVF EXPORTS <span>•</span> POLLACHI</div></div><form className="login-card" onSubmit={signIn}><div className="brand-small"><span className="brand-mark"><HardDrive size={20}/></span><span>SVF Exports</span></div><h2>Welcome back</h2><p className="muted">Sign in to access your management workspace.</p><label>Email address<input type="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="name@company.com" required autoComplete="username"/></label><label>Password<input type="password" value={password} onChange={e=>setPassword(e.target.value)} placeholder="Enter your password" required autoComplete="current-password"/></label>{error&&<div className="alert">{error}</div>}<button className="primary full" disabled={authBusy}>{authBusy?'Signing in...':'Sign in'} <ArrowUpRight size={17}/></button><p className="login-foot"><ShieldCheck size={14}/> Secure access to SVF Exports</p><button type="button" className="secondary full" onClick={()=>{setDemoMode(true);setError('')}}>Continue without login · Demo mode</button></form></div>
 
   return <div className="app-shell">
     <aside className={'sidebar '+(mobileNav?'show':'')}>
       <div className="side-brand"><span className="brand-mark"><HardDrive size={21}/></span><div><strong>SVF EXPORTS</strong><small>MANAGEMENT SYSTEM</small></div><button className="icon-btn mobile-close" onClick={()=>setMobileNav(false)}><X size={18}/></button></div>
       <div className="workspace-label">WORKSPACE</div>
-      <div className="org-switch"><span className="org-avatar">S</span><span><b>{workspace?.name||'SVF Exports'}</b><small>{workspace?.role||'User'}</small></span><ChevronDown size={15}/></div>
+      <div className="org-switch"><span className="org-avatar">S</span><span><b>{workspace?.name||'SVF Exports'}</b><small>{workspace?.role||(demoMode?'Demo preview':'User')}</small></span><ChevronDown size={15}/></div>
       <div className="menu-label">MAIN MENU</div>
       <nav>{nav.map(item=>{const Icon=item.icon;return <button key={item.key} className={'nav-item '+(active===item.key?'selected':'')} onClick={()=>{setActive(item.key);setSearch('');setMobileNav(false);setError('')}}><Icon size={18}/><span>{item.label}</span>{item.key==='dashboard'&&<span className="nav-dot"/>}</button>})}</nav>
-      <div className="sidebar-bottom"><div className="help-card"><CircleHelp size={17}/><div><b>Need assistance?</b><small>Contact your system administrator.</small></div></div><div className="profile"><span className="profile-avatar">{(sessionUser.email||'S').slice(0,1).toUpperCase()}</span><div><b>{sessionUser.email}</b><small>{workspace?.role||'Account'}</small></div><button className="icon-btn" title="Sign out" onClick={signOut}><LogOut size={17}/></button></div></div>
+      <div className="sidebar-bottom"><div className="help-card"><CircleHelp size={17}/><div><b>Need assistance?</b><small>Contact your system administrator.</small></div></div><div className="profile"><span className="profile-avatar">{(sessionUser?.email||'D').slice(0,1).toUpperCase()}</span><div><b>{sessionUser?.email||'Demo Preview'}</b><small>{workspace?.role||(demoMode?'Sample data':'Account')}</small></div>{sessionUser&&<button className="icon-btn" title="Sign out" onClick={signOut}><LogOut size={17}/></button>}</div></div>
     </aside>
     {mobileNav&&<button className="scrim" onClick={()=>setMobileNav(false)} aria-label="Close navigation"/>}
     <main className="main-area">
-      <header className="topbar"><button className="icon-btn mobile-menu" onClick={()=>setMobileNav(true)}><Menu size={20}/></button><div className="crumb">SVF Exports <span>/</span> {config?.title||'Overview'}</div><div className="top-right"><span className="live-indicator"><i/> System connected</span><div className="top-avatar">{(sessionUser.email||'S').slice(0,1).toUpperCase()}</div></div></header>
+      <header className="topbar"><button className="icon-btn mobile-menu" onClick={()=>setMobileNav(true)}><Menu size={20}/></button><div className="crumb">SVF Exports <span>/</span> {config?.title||'Overview'}</div><div className="top-right"><span className="live-indicator"><i/> {demoMode?'Demo preview':'System connected'}</span>{!sessionUser&&<button className="secondary admin-login" onClick={()=>{setDemoMode(false);setError('')}}>Admin login</button>}<div className="top-avatar">{(sessionUser?.email||'D').slice(0,1).toUpperCase()}</div></div></header>
       <div className="page-content">
+        {demoMode&&<div className="demo-banner"><ShieldCheck size={16}/><span><b>DEMO MODE</b> Sample data only. Changes are disabled and no live company records are shown.</span></div>}
         {workspaceError&&<div className="alert">{workspaceError}</div>}
         {error&&<div className="alert dismiss"><span>{error}</span><button onClick={()=>setError('')}><X size={15}/></button></div>}
         {notice&&<div className="notice dismiss"><Check size={16}/>{notice}<button onClick={()=>setNotice('')}><X size={15}/></button></div>}
         {active==='dashboard'?<Dashboard records={records} setActive={setActive}/>:config?<>
-          <div className="page-heading"><div><span className="eyebrow">MASTER DATA</span><h1>{config.title}</h1><p>{config.subtitle}</p></div><button className="primary" onClick={()=>showModal()}><Plus size={17}/> Add {config.singular}</button></div>
-          <div className="toolbar"><div className="search-box"><Search size={17}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder={'Search '+config.title.toLowerCase()+'...'}/>{search&&<button onClick={()=>setSearch('')}><X size={14}/></button>}</div><div className="toolbar-meta"><span>{filtered.length} records</span><button className="secondary" onClick={()=>workspace&&refresh(workspace.id)}><Activity size={15}/> Refresh</button></div></div>
-          <div className="table-card"><div className="table-wrap"><table><thead><tr>{config.columns.map(c=><th key={c.key}>{c.label}</th>)}<th className="action-col">Actions</th></tr></thead><tbody>{loading?<tr><td colSpan={config.columns.length+1} className="empty">Loading records...</td></tr>:filtered.length===0?<tr><td colSpan={config.columns.length+1} className="empty"><span className="empty-icon"><Search size={21}/></span><b>No {config.title.toLowerCase()} found</b><small>Start by adding your first {config.singular.toLowerCase()} record.</small><button className="primary small" onClick={()=>showModal()}><Plus size={15}/> Add {config.singular}</button></td></tr>:filtered.map(row=><tr key={row.id}>{config.columns.map(c=><td key={c.key}>{cell(row,c.key)}</td>)}<td><div className="row-actions"><button className="icon-btn edit-btn" title="Edit" onClick={()=>showModal(row)}><Pencil size={15}/></button>{(current!=='suppliers')&&<button className={'text-action '+((row.is_active===false||row.employment_status==='inactive')?'activate':'deactivate')} onClick={()=>toggleStatus(row)}>{(row.is_active===false||row.employment_status==='inactive')?'Activate':'Deactivate'}</button>}</div></td></tr>)}</tbody></table></div><div className="table-footer"><span>Showing {filtered.length} of {rows.length} records</span><span>SVF Exports • Live data</span></div></div>
+          <div className="page-heading"><div><span className="eyebrow">MASTER DATA</span><h1>{config.title}</h1><p>{config.subtitle}</p></div>{!demoMode&&<button className="primary" onClick={()=>showModal()}><Plus size={17}/> Add {config.singular}</button>}</div>
+          <div className="toolbar"><div className="search-box"><Search size={17}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder={'Search '+config.title.toLowerCase()+'...'}/>{search&&<button onClick={()=>setSearch('')}><X size={14}/></button>}</div><div className="toolbar-meta"><span>{demoMode?'Sample records · View only':filtered.length+' records'}</span>{!demoMode&&<button className="secondary" onClick={()=>workspace&&refresh(workspace.id)}><Activity size={15}/> Refresh</button>}</div></div>
+          <div className="table-card"><div className="table-wrap"><table><thead><tr>{config.columns.map(c=><th key={c.key}>{c.label}</th>)}{!demoMode&&<th className="action-col">Actions</th>}</tr></thead><tbody>{loading?<tr><td colSpan={config.columns.length+(demoMode?0:1)} className="empty">Loading records...</td></tr>:filtered.length===0?<tr><td colSpan={config.columns.length+(demoMode?0:1)} className="empty"><span className="empty-icon"><Search size={21}/></span><b>No {config.title.toLowerCase()} found</b><small>{demoMode?'No sample records are available.':'Start by adding your first '+config.singular.toLowerCase()+' record.'}</small>{!demoMode&&<button className="primary small" onClick={()=>showModal()}><Plus size={15}/> Add {config.singular}</button>}</td></tr>:filtered.map(row=><tr key={row.id}>{config.columns.map(c=><td key={c.key}>{cell(row,c.key)}</td>)}{!demoMode&&<td><div className="row-actions"><button className="icon-btn edit-btn" title="Edit" onClick={()=>showModal(row)}><Pencil size={15}/></button>{(current!=='suppliers')&&<button className={'text-action '+((row.is_active===false||row.employment_status==='inactive')?'activate':'deactivate')} onClick={()=>toggleStatus(row)}>{(row.is_active===false||row.employment_status==='inactive')?'Activate':'Deactivate'}</button>}</div></td>}</tr>)}</tbody></table></div><div className="table-footer"><span>Showing {filtered.length} of {rows.length} records</span><span>SVF Exports • Live data</span></div></div>
         </>:<div className="coming-card"><Settings size={28}/><h2>Module in development</h2><p>This module will be enabled in the next development milestone.</p></div>}
       </div>
       <footer className="footer"><span>© {new Date().getFullYear()} SVF Exports</span><span>Management System <i>•</i> Version 0.2</span></footer>
