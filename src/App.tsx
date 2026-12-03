@@ -32,7 +32,7 @@ const localDateTime = () => {
 }
 const money = (v:unknown) => '₹'+Number(v||0).toLocaleString('en-IN',{maximumFractionDigits:2})
 const fmtDate = (v:unknown) => v ? new Date(String(v).slice(0,10)+'T00:00:00').toLocaleDateString('en-IN') : '—'
-const fmtDateTime = (v:unknown) => v ? new Date(String(v)).toLocaleString('en-IN',{dateStyle:'medium',timeStyle:'short'}) : '—'
+const fmtDateTime = (v:unknown) => v ? new Date(String(v)).toLocaleString('en-GB',{dateStyle:'medium',timeStyle:'short',hourCycle:'h23'}) : '—'
 const opts = (values:string[]) => values.map(v=>({value:v,label:v.replaceAll('_',' ').replace(/\b\w/g,m=>m.toUpperCase())}))
 const field = (name:string,label:string,type:Field['type']='text',required=false,extra:Partial<Field>={}):Field => ({name,label,type,required,...extra})
 const firstOfMonth=(v:string)=>v.slice(0,7)+'-01'
@@ -40,7 +40,7 @@ const lastOfMonth=(v:string)=>{const d=new Date(v.slice(0,7)+'-01T00:00:00');d.s
 const dateList=(from:string,to:string)=>{const out:string[]=[];const d=new Date(from+'T00:00:00'),end=new Date(to+'T00:00:00');while(d<=end){out.push(d.toISOString().slice(0,10));d.setDate(d.getDate()+1)}return out}
 function buildWorkMinutes(punches:any[]){
   const sorted=[...punches].sort((a,b)=>new Date(a.punched_at).getTime()-new Date(b.punched_at).getTime())
-  const minutes:Record<string,number>={},unmatched:any[]=[]
+  const minutes:Record<string,number>={},unmatched:any[]=[],pairs:any[]=[]
   let open:any=null
   for(const p of sorted){
     if(p.punch_type==='IN'){
@@ -51,11 +51,12 @@ function buildWorkMinutes(punches:any[]){
       const mins=Math.max(0,Math.round((new Date(p.punched_at).getTime()-new Date(open.punched_at).getTime())/60000))
       const day=String(open.local_punch_date||open.punched_at).slice(0,10)
       minutes[day]=(minutes[day]||0)+mins
+      pairs.push({inPunch:open,outPunch:p,minutes:mins,attendanceDate:day})
       open=null
     }
   }
   if(open)unmatched.push(open)
-  return {minutes,unmatched}
+  return {minutes,unmatched,pairs}
 }
 
 const configs:Record<TableName,Config> = {
