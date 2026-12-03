@@ -364,7 +364,7 @@ export default function App() {
     setSaving(true);setError('')
     const payload:Record<string,any>={organisation_id:workspace.id}
     configs[current].fields.forEach(f=>{
-      if(['shift_slot_1','shift_slot_2','shift_slot_3'].includes(f.name))return
+      if(['shift_slot_1','shift_slot_2','shift_slot_3','contractor_effective_date','contractor_transfer_reason'].includes(f.name))return
       const raw=form[f.name]??''
       if(f.type==='number')payload[f.name]=raw===''?0:Number(raw)
       else if(f.type==='select'&&['crosses_midnight','is_paid_leave'].includes(f.name))payload[f.name]=raw==='true'
@@ -413,7 +413,15 @@ export default function App() {
       payload.area_sqft=unit==='in'?(h*w)/144:h*w
       payload.amount=payload.area_sqft*Number(form.rate_per_sqft||0)
     }
-    if(current==='supplier_bills')payload.net_amount=Number(form.subtotal||0)+Number(form.tax_amount||0)+Number(form.other_charges||0)
+    if(current==='supplier_bills'){
+      const measurement=records.material_measurements.find(x=>x.id===form.measurement_id)
+      if(measurement){
+        payload.subtotal=Number(measurement.amount||0)
+        payload.supplier_id=payload.supplier_id||measurement.supplier_id
+        payload.material_description=payload.material_description||measurement.material_description||'Raw material measurement'
+      }else payload.subtotal=Number(form.subtotal||0)
+      payload.net_amount=Number(payload.subtotal||0)+Number(form.tax_amount||0)+Number(form.other_charges||0)
+    }
     if(current==='payroll_runs'){
       const month=firstOfMonth(String(form.payroll_month||today()))
       payload.payroll_month=month
@@ -446,6 +454,18 @@ export default function App() {
     }
     const {error:saveError}=await q
     if(saveError){setError(saveError.message);setSaving(false);return}
+    if(current==='employees'&&editing&&editing.contractor_id!==payload.contractor_id){
+      if(!form.contractor_effective_date){
+        setError('Employee was updated, but contractor transfer history could not be completed because an effective date was not supplied. Edit the employee again and record the effective date.');
+        setSaving(false);await refresh(workspace.id);return
+      }
+      const {error:transferError}=await supabase.from('employee_contractor_transfers').insert({
+        organisation_id:workspace.id,employee_id:editing.id,old_contractor_id:editing.contractor_id,
+        new_contractor_id:payload.contractor_id,effective_date:form.contractor_effective_date,
+        reason:form.contractor_transfer_reason||null,changed_by:sessionUser.id
+      })
+      if(transferError){setError('Employee mapping changed, but transfer history could not be saved: '+transferError.message);setSaving(false);await refresh(workspace.id);return}
+    }
     if(current==='payroll_items'&&form.payroll_run_id){
       const {data:items}=await supabase.from('payroll_items').select('basic_amount,overtime_amount,incentive_amount,other_earnings,advance_deduction,other_deductions,net_pay').eq('organisation_id',workspace.id).eq('payroll_run_id',form.payroll_run_id)
       if(items){
