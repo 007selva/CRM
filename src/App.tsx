@@ -38,6 +38,20 @@ const field = (name:string,label:string,type:Field['type']='text',required=false
 const firstOfMonth=(v:string)=>v.slice(0,7)+'-01'
 const lastOfMonth=(v:string)=>{const d=new Date(v.slice(0,7)+'-01T00:00:00');d.setMonth(d.getMonth()+1);d.setDate(0);return d.toISOString().slice(0,10)}
 const dateList=(from:string,to:string)=>{const out:string[]=[];const d=new Date(from+'T00:00:00'),end=new Date(to+'T00:00:00');while(d<=end){out.push(d.toISOString().slice(0,10));d.setDate(d.getDate()+1)}return out}
+function resolveShiftForDate(records:any,employeeId:string,day:string){
+  const assignment=records.shift_assignments
+    .filter((a:any)=>a.employee_id===employeeId&&String(a.effective_from)<=day&&(!a.effective_to||String(a.effective_to)>=day))
+    .sort((a:any,b:any)=>String(b.effective_from).localeCompare(String(a.effective_from)))[0]
+  if(!assignment)return null
+  if(!assignment.rotation_rule_id)return records.shifts.find((s:any)=>s.id===assignment.shift_id)||null
+  const rule=records.shift_rotation_rules.find((r:any)=>r.id===assignment.rotation_rule_id&&r.is_active)
+  if(!rule||!Array.isArray(rule.shift_sequence)||!rule.shift_sequence.length)return records.shifts.find((s:any)=>s.id===assignment.shift_id)||null
+  const start=String(rule.effective_from||assignment.effective_from).slice(0,10)
+  const days=Math.max(0,Math.floor((new Date(day+'T00:00:00').getTime()-new Date(start+'T00:00:00').getTime())/86400000))
+  const units=rule.rotation_frequency==='weekly'?Math.floor(days/7):days
+  const idx=Math.floor(units/Math.max(1,Number(rule.interval_count||1)))%rule.shift_sequence.length
+  return records.shifts.find((s:any)=>s.id===rule.shift_sequence[idx])||null
+}
 function buildWorkMinutes(punches:any[]){
   const sorted=[...punches].sort((a,b)=>new Date(a.punched_at).getTime()-new Date(b.punched_at).getTime())
   const minutes:Record<string,number>={},unmatched:any[]=[],pairs:any[]=[]
@@ -259,15 +273,34 @@ export default function App() {
     const days=dateList(start,end)
     const selectedEmployees=records.employees.filter(e=>!reportEmployee||e.id===reportEmployee).filter(e=>!reportContractor||e.contractor_id===reportContractor)
     const summary:any[]=[]
+    const punchEnd=new Date(end+'T00:00:00');punchEnd.setDate(punchEnd.getDate()+1)
+    const punchEndDate=punchEnd.toISOString().slice(0,10)
     for(const employee of selectedEmployees){
-      const punches=records.attendance_punches.filter(p=>p.employee_id===employee.id&&p.local_punch_date>=start&&p.local_punch_date<=end)
-      const {minutes,unmatched}=buildWorkMinutes(punches)
+      const punches=records.attendance_punches.filter(p=>p.employee_id===employee.id&&p.local_punch_date>=start&&p.local_punch_date<=punchEndDate)
+      const {minutes,unmatched,pairs}=buildWorkMinutes(punches)
       const overrideMap=new Map(records.attendance_day_overrides.filter(o=>o.employee_id===employee.id&&o.attendance_date>=start&&o.attendance_date<=end&&o.approval_status==='approved').map(o=>[o.attendance_date,o]))
       const unmatchedDays=new Set(unmatched.map(p=>String(p.local_punch_date||p.punched_at).slice(0,10)))
       for(const day of days){
         const worked=Number(minutes[day]||0),override:any=overrideMap.get(day)
-        const dayPunches=punches.filter(p=>p.local_punch_date===day)
-        let status=override?.attendance_status|| (worked>0?'present':'absent')
+        const dayPairs=pairs.filter(pair=>pair.attendanceDate===day)
+        const dayPunches=dayPairs.flatMap(pair=>[pair.inPunch,pair.outPunch]).concat(unmatched.filter(p=>String(p.local_punch_date||p.punched_at).slice(0,10)===day))
+          .sort((a,b)=>new Date(a.punched_at).getTime()-new Date(b.punched_at).getTime())
+        const shift=resolveShiftForDate(records,employee.id,day)
+        let lateMinutes=0,earlyDepartureMinutes=0
+        if(shift&&dayPairs.length){
+          const startMins=Number(String(shift.start_time).slice(0,2))*60+Number(String(shift.start_time).slice(3,5))
+          let endMins=Number(String(shift.end_time).slice(0,2))*60+Number(String(shift.end_time).slice(3,5))
+          const crosses=Boolean(shift.crosses_midnight)||endMins<startMins
+          if(crosses)endMins+=1440
+          const firstIn=new Date(dayPairs[0].inPunch.punched_at)
+          const lastOut=new Date(dayPairs[dayPairs.length-1].outPunch.punched_at)
+          const inMins=firstIn.getHours()*60+firstIn.getMinutes()
+          let outMins=lastOut.getHours()*60+lastOut.getMinutes()
+          if(crosses&&outMins<startMins)outMins+=1440
+          lateMinutes=Math.max(0,inMins-startMins-Number(shift.grace_minutes||0))
+          earlyDepartureMinutes=Math.max(0,endMins-outMins)
+        }
+        let status=override?.attendance_status||(worked>0?'present':'absent')
         if(!override&&worked>0){
           const setting=records.org_payroll_settings[0]
           if(setting?.half_day_threshold_hours&&worked/60<Number(setting.half_day_threshold_hours))status='half_day'
@@ -275,8 +308,10 @@ export default function App() {
         if(!dayPunches.length&&!worked&&!override)status='absent'
         summary.push({
           id:employee.id+'-'+day,employee_id:employee.id,employee_name:employee.full_name,contractor_id:employee.contractor_id,
-          attendance_date:day,punches:dayPunches.map(p=>p.punch_type+' '+fmtDateTime(p.punched_at)).join(' | ')||'—',
+          shift_name:shift?.shift_name||'—',
+          punches:dayPunches.map(p=>p.punch_type+' '+fmtDateTime(p.punched_at)).join(' | ')||'—',
           working_hours:(worked/60).toFixed(2),working_minutes:worked,attendance_status:status,
+          late_minutes:lateMinutes,early_departure_minutes:earlyDepartureMinutes,
           payable_fraction:override?Number(override.payable_fraction||0):(status==='present'?1:status==='half_day'?0.5:0),
           has_exception:unmatchedDays.has(day),is_paid_leave:override?.is_paid_leave||false
         })
@@ -320,20 +355,6 @@ export default function App() {
     if(key==='outgoing_load_id')return records.outgoing_loads.find(x=>x.id===value)?.load_number||'—'
     if(key==='settlement_id')return records.contractor_settlements.find(x=>x.id===value)?.id?.slice(0,8)||'—'
     return '—'
-  }
-  const getEffectiveShift=(employeeId:string,day:string)=>{
-    const assignment=records.shift_assignments
-      .filter(a=>a.employee_id===employeeId&&String(a.effective_from)<=day&&(!a.effective_to||String(a.effective_to)>=day))
-      .sort((a,b)=>String(b.effective_from).localeCompare(String(a.effective_from)))[0]
-    if(!assignment)return null
-    if(!assignment.rotation_rule_id)return records.shifts.find(s=>s.id===assignment.shift_id)||null
-    const rule=records.shift_rotation_rules.find(r=>r.id===assignment.rotation_rule_id&&r.is_active)
-    if(!rule||!Array.isArray(rule.shift_sequence)||!rule.shift_sequence.length)return records.shifts.find(s=>s.id===assignment.shift_id)||null
-    const start=String(rule.effective_from||assignment.effective_from).slice(0,10)
-    const days=Math.max(0,Math.floor((new Date(day+'T00:00:00').getTime()-new Date(start+'T00:00:00').getTime())/86400000))
-    const units=rule.rotation_frequency==='weekly'?Math.floor(days/7):days
-    const idx=Math.floor(units/Math.max(1,Number(rule.interval_count||1)))%rule.shift_sequence.length
-    return records.shifts.find(s=>s.id===rule.shift_sequence[idx])||null
   }
   const blank=(table:TableName)=>{
     const values:Record<string,string>={}
