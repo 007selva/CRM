@@ -538,7 +538,8 @@ export default function App() {
     }
     const items:any[]=[]
     for(const employee of employees){
-      const punches=records.attendance_punches.filter(p=>p.employee_id===employee.id&&p.local_punch_date>=month&&p.local_punch_date<=periodEnd&&p.verification_status!=='rejected')
+      const nextCalendarDay=new Date(periodEnd+'T00:00:00');nextCalendarDay.setDate(nextCalendarDay.getDate()+1)
+      const punches=records.attendance_punches.filter(p=>p.employee_id===employee.id&&p.local_punch_date>=month&&p.local_punch_date<=nextCalendarDay.toISOString().slice(0,10)&&p.verification_status!=='rejected')
       const {minutes,unmatched}=buildWorkMinutes(punches)
       const overrides=records.attendance_day_overrides.filter(o=>o.employee_id===employee.id&&o.attendance_date>=month&&o.attendance_date<=periodEnd&&o.approval_status==='approved')
       const overrideMap=new Map(overrides.map(o=>[o.attendance_date,o]))
@@ -582,19 +583,24 @@ export default function App() {
       const incentiveAmount=records.incentive_entries
         .filter(x=>x.employee_id===employee.id&&String(x.payroll_month).slice(0,7)===month.slice(0,7)&&x.approval_status==='approved')
         .reduce((sum,x)=>sum+Number(x.amount||0),0)
-      const issuedAdvances=records.employee_advances
-        .filter(x=>x.employee_id===employee.id&&x.approval_status==='approved'&&x.advance_date<=periodEnd)
-        .reduce((sum,x)=>sum+Number(x.amount||0),0)
-      const previousDeductions=records.payroll_items
+      const priorPayrollItems=records.payroll_items
         .filter(x=>x.employee_id===employee.id&&x.payroll_run_id!==runId)
-        .filter(x=>{
-          const prevRun=records.payroll_runs.find(r=>r.id===x.payroll_run_id)
-          return prevRun&&String(prevRun.payroll_month).slice(0,10)<month&&['approved','paid'].includes(prevRun.status)
-        })
-        .reduce((sum,x)=>sum+Number(x.advance_deduction||0),0)
-      const advanceOpening=Math.max(0,issuedAdvances-previousDeductions)
+        .map(x=>({item:x,run:records.payroll_runs.find(r=>r.id===x.payroll_run_id)}))
+        .filter(x=>x.run&&String(x.run.payroll_month).slice(0,10)<month&&['approved','paid'].includes(x.run.status))
+        .sort((a,b)=>String(b.run!.payroll_month).localeCompare(String(a.run!.payroll_month)))
+      const previousItem=priorPayrollItems[0]?.item
+      const previousRun=priorPayrollItems[0]?.run
+      const priorPeriodEnd=previousRun?.period_end?String(previousRun.period_end).slice(0,10):previousRun?lastOfMonth(String(previousRun.payroll_month).slice(0,10)):''
+      const priorClosing=Number(previousItem?.advance_balance_closing||0)
+      const advancesBeforeCurrent=records.employee_advances
+        .filter(x=>x.employee_id===employee.id&&x.approval_status==='approved'&&x.advance_date<month&&(!priorPeriodEnd||x.advance_date>priorPeriodEnd))
+        .reduce((sum,x)=>sum+Number(x.amount||0),0)
+      const advanceOpening=priorClosing+advancesBeforeCurrent
+      const newPeriodAdvances=records.employee_advances
+        .filter(x=>x.employee_id===employee.id&&x.approval_status==='approved'&&x.advance_date>=month&&x.advance_date<=periodEnd)
+        .reduce((sum,x)=>sum+Number(x.amount||0),0)
       const gross=basicAmount+overtimeAmount+incentiveAmount
-      const advanceDeduction=Math.min(advanceOpening,Math.max(0,gross))
+      const advanceDeduction=Math.min(advanceOpening+newPeriodAdvances,Math.max(0,gross))
       const netPay=gross-advanceDeduction
       items.push({
         organisation_id:workspace.id,payroll_run_id:runId,employee_id:employee.id,contractor_id:employee.contractor_id,
@@ -602,7 +608,7 @@ export default function App() {
         other_earnings:0,advance_deduction:advanceDeduction,other_deductions:0,net_pay:netPay,
         actual_work_minutes:totalMinutes,overtime_hours:overtimeHours,present_days:presentDays,absent_days:absentDays,
         paid_leave_days:paidLeaveDays,half_days:halfDays,advance_balance_opening:advanceOpening,
-        advance_balance_closing:advanceOpening-advanceDeduction,
+        advance_balance_closing:advanceOpening+newPeriodAdvances-advanceDeduction,
         calculation_snapshot:{unmatched_punch_count:unmatchedCount,actual_work_minutes:totalMinutes,attendance_source:'approved punches and approved day overrides',salary_basis:employee.salary_basis,monthly_divisor:settings.monthly_salary_divisor,standard_daily_hours:settings.standard_daily_hours,overtime_multiplier:settings.overtime_multiplier,calculated_at:new Date().toISOString()}
       })
     }
