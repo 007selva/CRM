@@ -35,6 +35,28 @@ const fmtDate = (v:unknown) => v ? new Date(String(v).slice(0,10)+'T00:00:00').t
 const fmtDateTime = (v:unknown) => v ? new Date(String(v)).toLocaleString('en-IN',{dateStyle:'medium',timeStyle:'short'}) : '—'
 const opts = (values:string[]) => values.map(v=>({value:v,label:v.replaceAll('_',' ').replace(/\b\w/g,m=>m.toUpperCase())}))
 const field = (name:string,label:string,type:Field['type']='text',required=false,extra:Partial<Field>={}):Field => ({name,label,type,required,...extra})
+const firstOfMonth=(v:string)=>v.slice(0,7)+'-01'
+const lastOfMonth=(v:string)=>{const d=new Date(v.slice(0,7)+'-01T00:00:00');d.setMonth(d.getMonth()+1);d.setDate(0);return d.toISOString().slice(0,10)}
+const dateList=(from:string,to:string)=>{const out:string[]=[];const d=new Date(from+'T00:00:00'),end=new Date(to+'T00:00:00');while(d<=end){out.push(d.toISOString().slice(0,10));d.setDate(d.getDate()+1)}return out}
+function buildWorkMinutes(punches:any[]){
+  const sorted=[...punches].sort((a,b)=>new Date(a.punched_at).getTime()-new Date(b.punched_at).getTime())
+  const minutes:Record<string,number>={},unmatched:any[]=[]
+  let open:any=null
+  for(const p of sorted){
+    if(p.punch_type==='IN'){
+      if(open)unmatched.push(open)
+      open=p
+    }else if(p.punch_type==='OUT'){
+      if(!open){unmatched.push(p);continue}
+      const mins=Math.max(0,Math.round((new Date(p.punched_at).getTime()-new Date(open.punched_at).getTime())/60000))
+      const day=String(open.local_punch_date||open.punched_at).slice(0,10)
+      minutes[day]=(minutes[day]||0)+mins
+      open=null
+    }
+  }
+  if(open)unmatched.push(open)
+  return {minutes,unmatched}
+}
 
 const configs:Record<TableName,Config> = {
   contractors:{group:'Masters',title:'Contractors',subtitle:'Maintain contractor details and employee allocations.',singular:'Contractor',icon:Building2,
@@ -177,6 +199,11 @@ export default function App() {
   const [password,setPassword]=useState('')
   const [authBusy,setAuthBusy]=useState(false)
   const [mobileNav,setMobileNav]=useState(false)
+  const [reportTable,setReportTable]=useState<TableName>('attendance_punches')
+  const [reportStart,setReportStart]=useState(today().slice(0,7)+'-01')
+  const [reportEnd,setReportEnd]=useState(today())
+  const [reportContractor,setReportContractor]=useState('')
+  const [reportEmployee,setReportEmployee]=useState('')
 
   useEffect(()=>{
     if(!supabase){setChecking(false);setDemoMode(true);return}
@@ -235,8 +262,10 @@ export default function App() {
     if(key==='supplier_id')return records.suppliers.find(x=>x.id===value)?.name||'—'
     if(key==='vehicle_id')return records.vehicles.find(x=>x.id===value)?.name||'—'
     if(key==='shift_id')return records.shifts.find(x=>x.id===value)?.shift_name||'—'
+    if(key==='rotation_rule_id')return records.shift_rotation_rules.find(x=>x.id===value)?.rule_name||'—'
     if(key==='payroll_run_id')return fmtDate(value?records.payroll_runs.find(x=>x.id===value)?.payroll_month:null)
     if(key==='outgoing_load_id')return records.outgoing_loads.find(x=>x.id===value)?.load_number||'—'
+    if(key==='settlement_id')return records.contractor_settlements.find(x=>x.id===value)?.id?.slice(0,8)||'—'
     return '—'
   }
   const blank=(table:TableName)=>{
@@ -249,6 +278,7 @@ export default function App() {
     setEditing(row??null)
     const values=blank(current)
     if(row)Object.keys(values).forEach(k=>{const f=configs[current].fields.find(x=>x.name===k);const raw=row[k];values[k]=raw===null||raw===undefined?'':(f?.type==='datetime-local'?String(raw).slice(0,16):String(raw))})
+    if(current==='shift_rotation_rules'&&row?.shift_sequence){values.shift_slot_1=String(row.shift_sequence[0]||'');values.shift_slot_2=String(row.shift_sequence[1]||'');values.shift_slot_3=String(row.shift_sequence[2]||'')}
     setForm(values);setError('');setModal(true)
   }
   const signIn=async(e:FormEvent)=>{
