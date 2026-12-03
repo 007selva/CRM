@@ -663,15 +663,35 @@ export default function App() {
     const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8;'}))
     const a=document.createElement('a');a.href=url;a.download=(current+'-'+today()+'.csv');a.click();URL.revokeObjectURL(url)
   }
+  const exportReportCsv=()=>{
+    const cols=reportTable==='attendance_punches'
+      ? [{key:'employee_name',label:'Employee'},{key:'contractor_id',label:'Contractor'},{key:'attendance_date',label:'Date'},{key:'punches',label:'Punches'},{key:'working_hours',label:'Working Hours'},{key:'attendance_status',label:'Attendance Status'},{key:'payable_fraction',label:'Payable Fraction'},{key:'has_exception',label:'Incomplete Punch'}]
+      : configs[reportTable].columns
+    const csv=[cols.map(x=>'"'+x.label+'"').join(','),...reportRows.map(row=>cols.map(col=>{
+      let value=row[col.key]
+      if(col.key.endsWith('_id'))value=referenceLabel(reportTable,col.key,value)
+      if(col.key==='has_exception')value=value?'Yes':'No'
+      return '"'+String(value??'').replaceAll('"','""')+'"'
+    }).join(','))].join('\n')
+    const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8;'}))
+    const a=document.createElement('a');a.href=url;a.download='svf-'+reportTable+'-report-'+today()+'.csv';a.click();URL.revokeObjectURL(url)
+  }
   const cell=(row:any,key:string)=>{
     if(key.endsWith('_id'))return referenceLabel(current,key,row[key])
     if(key==='is_active')return <span className={'status '+(row[key]?'on':'off')}>{row[key]?'Active':'Inactive'}</span>
     if(key==='employment_status')return <span className={'status '+(row[key]==='active'?'on':'off')}>{row[key]}</span>
-    if(key==='status')return <span className={'status '+(['approved','paid','confirmed','returned'].includes(row[key])?'on':'off')}>{String(row[key]||'—').replaceAll('_',' ')}</span>
-    if(['basic_salary','amount','net_amount','total_gross','total_deductions','total_net','basic_amount','overtime_amount','incentive_amount','advance_deduction','net_pay','settlement_balance','cost','rate_per_sqft'].includes(key))return money(row[key])
-    if(['date_of_joining','advance_date','effective_from','effective_to','payroll_month','measurement_date','bill_date','service_date','next_due_date'].includes(key))return fmtDate(row[key])
+    if(key==='status'||key==='approval_status'||key==='attendance_status')return <span className={'status '+(['approved','paid','confirmed','returned','present','holiday','weekly_off'].includes(row[key])?'on':'off')}>{String(row[key]||'—').replaceAll('_',' ')}</span>
+    if(key==='face_registration_status'||key==='maintenance_status')return <span className={'status '+(row[key]==='registered'||row[key]==='active'?'on':'off')}>{String(row[key]||'—').replaceAll('_',' ')}</span>
+    if(key==='shift_sequence')return Array.isArray(row[key])?row[key].map((id:string)=>records.shifts.find(s=>s.id===id)?.shift_name||id.slice(0,6)).join(' → '):'—'
+    if(key==='is_paid_leave')return row[key]?'Yes':'No'
+    if(key==='has_exception')return row[key]?<span className="status off">Review</span>:<span className="status on">OK</span>
+    if(['basic_salary','amount','net_amount','total_gross','total_deductions','total_net','basic_amount','overtime_amount','incentive_amount','advance_deduction','net_pay','settlement_balance','closing_advance','payable_amount','opening_advance','new_advances','net_employee_payroll','cost','rate_per_sqft'].includes(key))return money(row[key])
+    if(['date_of_joining','exit_date','advance_date','effective_from','effective_to','payroll_month','measurement_date','bill_date','service_date','next_due_date','attendance_date','voucher_date'].includes(key))return fmtDate(row[key])
     if(['punched_at','outgoing_at','incoming_at','weighed_at','created_at'].includes(key))return fmtDateTime(row[key])
     if(key==='variance')return (Number(row.actual_weight_kg)-Number(row.expected_weight_kg)).toFixed(2)
+    if(key==='working_hours')return Number(row[key]||0).toFixed(2)+' hrs'
+    if(key==='working_minutes'||key==='actual_work_minutes')return Math.round(Number(row[key]||0))+' min'
+    if(key==='payable_fraction')return Number(row[key]||0).toFixed(2)
     if(key==='crosses_midnight')return row[key]?'Yes':'No'
     if(key==='current_reading'||key==='reading_at_service'||key==='next_due_reading')return row[key]??'—'
     if(key==='area_sqft')return Number(row[key]||0).toFixed(2)
