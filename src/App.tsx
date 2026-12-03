@@ -176,7 +176,7 @@ const navGroups:{name:string;items:{key:string;label:string;icon:any}[]}[]=[
   {name:'Masters',items:tableNames.filter(t=>configs[t].group==='Masters').map(t=>({key:t,label:configs[t].title,icon:configs[t].icon}))},
   {name:'Attendance & Payroll',items:tableNames.filter(t=>configs[t].group==='Attendance & Payroll').map(t=>({key:t,label:configs[t].title,icon:configs[t].icon}))},
   {name:'Operations',items:tableNames.filter(t=>['Materials & Billing','Load Operations','Production','Vehicle Maintenance','Device Setup'].includes(configs[t].group)).map(t=>({key:t,label:configs[t].title,icon:configs[t].icon}))},
-  {name:'Administration',items:tableNames.filter(t=>configs[t].group==='Settings').map(t=>({key:t,label:configs[t].title,icon:configs[t].icon})).concat([{key:'reports',label:'Reports & Statements',icon:FileDown}])}
+  {name:'Administration',items:[...tableNames.filter(t=>configs[t].group==='Settings').map(t=>({key:t,label:configs[t].title,icon:configs[t].icon})),{key:'reports',label:'Reports & Statements',icon:FileDown}]}
 ]
 
 export default function App() {
